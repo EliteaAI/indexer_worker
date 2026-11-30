@@ -1290,17 +1290,20 @@ class EliteACallback(BaseCallbackHandler):
         return applied
 
     def _record_created_entity(self, payload: dict) -> bool:
-        """Emit one chip per entity per run; a repeat (e.g. create, then save) only refreshes the stored entry."""
+        """Store one chip per entity per run; a repeat (e.g. create, then save) replaces the stored entry.
+
+        Every call emits, so an editor the UI already opened reloads the entity (#7815); the UI replaces the chip
+        of the same entity instead of adding one."""
+        self.node_interface.emit(
+            type=EventTypes.agent_entity_created,
+            response_metadata=payload,
+        )
         for idx, existing in enumerate(self.created_entities):
             if (existing.get("entity_type"), existing.get("entity_id")) == (
                 payload.get("entity_type"), payload.get("entity_id"),
             ):
                 self.created_entities[idx] = payload
                 return False
-        self.node_interface.emit(
-            type=EventTypes.agent_entity_created,
-            response_metadata=payload,
-        )
         self.created_entities.append(payload)
         return True
 
