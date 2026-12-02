@@ -65,6 +65,26 @@
       "minimum": 1048576,
       "requires_restart": false
     },
+    "task_memory_warn_mb": {
+      "type": "integer",
+      "title": "Task Memory Warning (MB)",
+      "description": "Warn-only: Active Tasks highlights a running task whose memory (PSS, including child processes such as code sandboxes) exceeds this, and logs once per task. Checked by the indexer every 5 seconds. Tasks are never stopped. 0 disables the check.",
+      "path": "task_memory_warn_mb",
+      "section": "runtime",
+      "default": 1024,
+      "minimum": 0,
+      "requires_restart": false
+    },
+    "task_runtime_warn_min": {
+      "type": "integer",
+      "title": "Task Runtime Warning (minutes)",
+      "description": "Warn-only: Active Tasks marks an indexer task running longer than this, and the indexer logs it once per task. Long runs are often stuck or looping. Checked every 5 seconds. Tasks are never stopped. 0 disables the check.",
+      "path": "task_runtime_warn_min",
+      "section": "runtime",
+      "default": 60,
+      "minimum": 0,
+      "requires_restart": false
+    },
     "sandbox_snapshot": {
       "type": "boolean",
       "title": "Fast Sandbox Start (Pyodide snapshot)",
