@@ -927,10 +927,34 @@ def tool_error_text(tool_error: Optional[Dict[str, Any]]) -> Optional[str]:
         return None
     log.warning('A tool call failed during the run: toolkit=%r tool=%r reason=%r',
                 tool_error.get('toolkit'), tool_error.get('tool'), tool_error.get('reason'))
-    toolkit, tool = _plain_name(tool_error.get('toolkit')), _plain_name(tool_error.get('tool'))
     # A failure without a tool name is still a failure: the run must not look successful
-    step = f"The step '{tool}' of {toolkit}" if tool and toolkit else f"The step '{tool}'" if tool else 'A step'
+    step = _step_label(tool_error)
     return f"{step} could not be completed. Open the run log or ask an administrator for details."
+
+
+def _step_label(entry: Dict[str, Any]) -> str:
+    """The cleaned name of the failed step and its toolkit, as far as the run-error entry knows them."""
+    toolkit, tool = _plain_name(entry.get('toolkit')), _plain_name(entry.get('tool'))
+    return f"The step '{tool}' of {toolkit}" if tool and toolkit else f"The step '{tool}'" if tool else 'A step'
+
+
+def credential_rejected_text(tool_error: Optional[Dict[str, Any]]) -> Optional[str]:
+    """A plain sentence telling the run owner a credential was rejected, or None when none was."""
+    rejection = (tool_error or {}).get('credential_rejected')
+    if not rejection:
+        return None
+    log.warning('A credential was rejected during the run: toolkit=%r tool=%r',
+                rejection.get('toolkit'), rejection.get('tool'))
+    return (f"{_step_label(rejection)} was refused: a credential it uses was rejected. "
+            "Update the credential, or ask a project admin to, then run again.")
+
+
+OWNER_ABSENT_TRIGGERS = frozenset({'scheduled', 'schedule_manual', 'webhook'})
+
+
+def owner_absent_trigger(trigger_source: Optional[str]) -> bool:
+    """True when the run was started with nobody there to read its reply."""
+    return trigger_source in OWNER_ABSENT_TRIGGERS
 
 
 def _kind_and_text(message: Any) -> tuple:
@@ -1041,6 +1065,8 @@ def emit_response_events(
     attached_skills: Optional[List[Dict[str, Any]]] = None,
     parallel_reconcile: Optional[Any] = None,
     tool_error: Optional[Dict[str, Any]] = None,
+    trigger_source: Optional[str] = None,
+    owner_absent: bool = False,
 ):
     """
     Emit all response-related events.
@@ -1061,6 +1087,8 @@ def emit_response_events(
         context_info: Context info with message/token counts and summarization details if summarization occurred
         tool_error: Holder yielded by run_error_flag; a tool failure marks a non-interactive run as failed
             only when the agent gives no final answer
+        trigger_source: What started the run; a schedule or webhook run has no owner reading the reply
+        owner_absent: The run resumes a schedule or webhook run whose owner is not reading the reply
     """
     thread_id_response = response.get('thread_id', thread_id)
 
@@ -1208,10 +1236,14 @@ def emit_response_events(
         # failure itself.
         # The holder lives inside one executor call. A parked fan-out parent and the run after a
         # human decision start with an empty holder, so an error from before that point is not seen.
+        owner_absent = owner_absent or owner_absent_trigger(trigger_source)
+        credential_line = credential_rejected_text(tool_error) if owner_absent else None
         tool_error_line = tool_error_text(tool_error)
-        if tool_error_line and task_meta.get("non_interactive") and not _has_final_answer(response, output):
+        failed_without_answer = (
+            task_meta.get("non_interactive") and tool_error_line and not _has_final_answer(response, output))
+        if credential_line or failed_without_answer:
             full_message_metadata['is_error'] = True
-            full_message_metadata['error'] = tool_error_line
+            full_message_metadata['error'] = credential_line or tool_error_line
 
         msg_event_node = NodeEvent(
             type=EventTypes.full_message,
@@ -1744,6 +1776,7 @@ def build_parent_reconcile_payload(parent_kwargs: Dict[str, Any]) -> Dict[str, A
         # that launched it, not as a plain application run (#7015)
         ENTITY_KWARGS_KEY,
         TRIGGER_SOURCE_KWARGS_KEY,
+        'owner_absent',
         # Re-dispatch keeps the parent's envelope, never one re-derived from the current flag (#6940)
         ENVELOPE_KEY,
     )

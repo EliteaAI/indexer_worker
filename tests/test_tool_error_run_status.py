@@ -21,10 +21,11 @@ tree.body = [
     if (isinstance(n, ast.FunctionDef) and n.name in (
         'tool_error_text', 'emit_response_events', '_plain_name', '_has_final_answer', '_is_user_message',
         '_replies', '_kind_and_text', '_is_unfinished_reply', '_is_model_error_reply', '_reply_metadata',
-        '_content_is_plain_text',
+        '_content_is_plain_text', '_step_label', 'credential_rejected_text', 'owner_absent_trigger',
         'normalize_response_content'))
     or (isinstance(n, ast.Assign) and any(
-        isinstance(t, ast.Name) and t.id in ('_TOOL_NAME_MAX_LEN', '_CONTROL_CHARS', '_PLAIN_NAME') for t in n.targets))
+        isinstance(t, ast.Name) and t.id in ('_TOOL_NAME_MAX_LEN', '_CONTROL_CHARS', '_PLAIN_NAME', 'OWNER_ABSENT_TRIGGERS')
+        for t in n.targets))
 ]
 
 
