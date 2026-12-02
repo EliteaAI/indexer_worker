@@ -47,6 +47,10 @@ tool_call_truncation_limit_per_toolkit: {}
 # the reverse proxy in front of them, not this worker.
 allow_mcp_response_cap: false   # opt-in; enable once proven against real traffic
 mcp_response_max_bytes: 52428800   # 50 MiB
+# Warn-only, checked every 5s: Active Tasks flags a task whose memory (PSS incl. children) exceeds this. 0 = off.
+task_memory_warn_mb: 1024
+# Warn-only, checked every 5s: flags an indexer task running longer than this (minutes). 0 = off.
+task_runtime_warn_min: 60
 
 # Start Python sandboxes from a Pyodide memory snapshot built at worker start (#6718); false = cold load.
 sandbox_snapshot: true
