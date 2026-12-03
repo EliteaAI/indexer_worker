@@ -664,6 +664,8 @@ class Method:  # pylint: disable=E1101,R0903,W0201
                 attached_skills=collect_disclosed_skills(kwargs),
                 parallel_reconcile=kwargs.get("parallel_reconcile"),
                 tool_error=tool_error,
+                trigger_source=kwargs.get('trigger_source'),
+                owner_absent=bool(kwargs.get('owner_absent')),
             )
 
             # Best-effort, ephemeral suggestion for the user's likely next
