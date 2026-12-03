@@ -1,6 +1,6 @@
 {
   "name": "Datasources indexer: worker",
-  "version": "0.959",
+  "version": "0.960",
   "depends_on": [
     "worker_core"
   ],
