@@ -1085,8 +1085,8 @@ def emit_response_events(
         user_message: The user's message
         should_continue: Whether this was a continuation
         context_info: Context info with message/token counts and summarization details if summarization occurred
-        tool_error: Holder yielded by run_error_flag; a tool failure marks a non-interactive run as failed
-            only when the agent gives no final answer
+        tool_error: Holder yielded by run_error_flag; a tool failure marks the run as failed only when the agent
+            gives no final answer
         trigger_source: What started the run; a schedule or webhook run has no owner reading the reply
         owner_absent: The run resumes a schedule or webhook run whose owner is not reading the reply
     """
@@ -1230,17 +1230,15 @@ def emit_response_events(
             ),
         }
 
-        # A scheduled or system run has no reader to see a failed tool. A tool error the agent
-        # recovered from leaves the run successful only when the last message is a clean ai text
-        # and the run output is that same text. Anything else fails the run. A chat run shows the
-        # failure itself.
+        # A tool error the agent recovered from leaves the run successful only when the last message
+        # is a clean ai text and the run output is that same text. Otherwise the run must be marked
+        # failed in history, whether it was started by a person or a schedule.
         # The holder lives inside one executor call. A parked fan-out parent and the run after a
         # human decision start with an empty holder, so an error from before that point is not seen.
         owner_absent = owner_absent or owner_absent_trigger(trigger_source)
         credential_line = credential_rejected_text(tool_error) if owner_absent else None
         tool_error_line = tool_error_text(tool_error)
-        failed_without_answer = (
-            task_meta.get("non_interactive") and tool_error_line and not _has_final_answer(response, output))
+        failed_without_answer = tool_error_line and not _has_final_answer(response, output)
         if credential_line or failed_without_answer:
             full_message_metadata['is_error'] = True
             full_message_metadata['error'] = credential_line or tool_error_line

@@ -27,7 +27,7 @@ def _load_execution_error():
             self.kwargs = kwargs
 
         def model_dump_json(self):
-            return '{}'
+            return json.dumps(self.kwargs)
 
     namespace = {
         'json': json,
@@ -62,18 +62,22 @@ execution_error = _load_execution_error()
 class _NodeInterface:
     stream_id = 'stream-1'
     payload_additional_kwargs = {}
-    event_node = types.SimpleNamespace(emit=lambda *a, **k: None)
+
+    def __init__(self):
+        self.full_messages = []
+        self.event_node = types.SimpleNamespace(emit=lambda _name, payload: self.full_messages.append(payload))
 
     def emit(self, *args, **kwargs):
         pass
 
 
-def _run(human_readable):
+def _run(human_readable, node_interface=None):
+    node_interface = node_interface or _NodeInterface()
     try:
         raise RuntimeError('LLM Provider NOT provided')
     except RuntimeError:
         return execution_error(
-            _NodeInterface(),
+            node_interface,
             'user input',
             [{'role': 'user', 'content': 'hi'}],
             'InternalSDKError on user input',
@@ -108,3 +112,11 @@ def test_chat_history_and_error_are_still_returned():
         'chat_history_tokens_input', 'llm_response_tokens_output', 'token_source',
     }
     assert result['token_source'] == 'none'
+
+
+def test_worker_exception_persists_a_failed_run_flag():
+    interface = _NodeInterface()
+    _run('The selected model is not available for your team.', interface)
+
+    full_message = interface.full_messages[0]
+    assert full_message['response_metadata']['is_error'] is True

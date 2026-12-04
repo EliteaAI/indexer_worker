@@ -100,10 +100,11 @@ def test_a_chat_run_with_a_rejected_credential_keeps_its_status(trigger):
     assert 'error' not in meta
 
 
-def test_a_chat_run_with_a_rejected_credential_and_no_answer_keeps_its_status():
+def test_a_chat_run_with_a_rejected_credential_and_no_answer_fails_with_the_tool_error():
     meta = emit(INTERACTIVE, REJECTED_HOLDER, {}, '', trigger_source='chat')
 
-    assert 'is_error' not in meta
+    assert meta['is_error'] is True
+    assert meta['error'] == TOOL_ERROR_TEXT
 
 
 @pytest.mark.parametrize('response, answer', CLEAN_RUNS, ids=CLEAN_RUN_IDS)
@@ -120,12 +121,19 @@ def test_a_resumed_leg_without_owner_absent_keeps_its_status():
     assert 'is_error' not in meta
 
 
-@pytest.mark.parametrize('response, answer', [(AGENT_RESPONSE, AGENT_REPLY), ({}, '')], ids=['clean-reply', 'no-answer'])
-def test_a_resumed_leg_of_an_absent_owner_ignores_a_not_found_error(response, answer):
-    meta = emit(INTERACTIVE, NOT_FOUND_HOLDER, response, answer, trigger_source='chat', owner_absent=True)
+def test_a_resumed_leg_of_an_absent_owner_recovers_from_a_not_found_error():
+    meta = emit(INTERACTIVE, NOT_FOUND_HOLDER, AGENT_RESPONSE, AGENT_REPLY,
+                trigger_source='chat', owner_absent=True)
 
     assert 'is_error' not in meta
     assert 'error' not in meta
+
+
+def test_a_resumed_leg_of_an_absent_owner_fails_on_a_not_found_error_without_an_answer():
+    meta = emit(INTERACTIVE, NOT_FOUND_HOLDER, {}, '', trigger_source='chat', owner_absent=True)
+
+    assert meta['is_error'] is True
+    assert meta['error'] == TOOL_ERROR_TEXT
 
 
 @pytest.mark.parametrize('kwargs', [{}, {'trigger_source': 'webhook'}, {'owner_absent': True}],
