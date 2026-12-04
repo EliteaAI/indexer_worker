@@ -470,8 +470,18 @@ def test_unrecovered_tool_error_without_an_answer_fails_the_run(answer):
     assert 'HTTP 403' not in meta['error']
 
 
-def test_marker_in_an_interactive_run_adds_neither_key():
+def test_an_interactive_run_with_a_terminal_tool_error_is_marked_failed():
     meta = metadata(emit({}, MARKER, answer=''))
+
+    assert meta['is_error'] is True
+    assert meta['error'] == ERROR_TEXT
+
+
+def test_an_interactive_run_with_a_recovered_tool_error_stays_successful():
+    messages = [HumanMessage(content='create it'), ToolMessage(content='HTTP 403', tool_call_id='1'),
+                AIMessage(content='The issue could not be created, here is why.')]
+    meta = metadata(emit({}, MARKER, response={'messages': messages},
+                         answer='The issue could not be created, here is why.'))
 
     assert 'is_error' not in meta
     assert 'error' not in meta
