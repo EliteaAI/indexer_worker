@@ -1032,9 +1032,9 @@ def get_mcp_server_settings(toolkit_name: str) -> Optional[Dict[str, Any]]:
 
     Example pylon.yml:
         mcp_servers:
-          Epam Presales:
-            client_id: "c1e199f6-ae8d-40a3-9c0c-b921e1af6474"
-            client_secret: "nnSGxaeKHF1GvaL3"
+          Example Server:
+            client_id: "<client-id>"
+            client_secret: "<client-secret>"
             timeout: 30
             base_url: "https://api.example.com"
             custom_param: "value"
