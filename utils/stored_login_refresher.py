@@ -3,11 +3,13 @@
 import contextvars
 import hashlib
 import threading
+import time
 
 from .context_guard import PREDICT_RUN_ID_KWARGS_KEY, _log_info
 
 GRANT_KWARG = "stored_login_grant"
 TIMEOUT_S = 20
+FAILURE_MEMORY_S = 5   # a refused or failed ask is not repeated by every waiting sub-agent
 
 
 def token_fp(token):
@@ -19,7 +21,8 @@ class StoredLoginRefresher:
 
     def __init__(self, rpc, *, run_id, grant, task_name):
         self._rpc, self._run_id, self._grant, self._task_name = rpc, run_id, grant, task_name
-        self._lock, self._renewed = threading.Lock(), {}   # one Main call per rejected token (parallel sub-agents)
+        # One Main call per (credential, rejected token): parallel sub-agents wait for it; other credentials do not
+        self._guard, self._locks, self._answers = threading.Lock(), {}, {}
 
     def __copy__(self):
         return self
@@ -35,12 +38,15 @@ class StoredLoginRefresher:
 
     def __call__(self, configuration_uuid, rejected_token=None):
         key = (configuration_uuid, token_fp(rejected_token))
-        with self._lock:
-            if key in self._renewed:
-                return self._renewed[key]
+        with self._guard:
+            lock = self._locks.setdefault(key, threading.Lock())
+        with lock:
+            answer = self._answers.get(key)
+            if answer is not None and (answer[0] or time.monotonic() - answer[1] < FAILURE_MEMORY_S):
+                return answer[0]
             token = self._ask(configuration_uuid, rejected_token)
-            if token:
-                self._renewed = {key: token}   # only the latest renewal is kept
+            with self._guard:
+                self._answers[key] = (token, time.monotonic())
             return token
 
     def _ask(self, configuration_uuid, rejected_token):

@@ -91,7 +91,8 @@ def enforce_envelope(kwargs, extra=()):
     the bounded full detail goes to the warning.
     """
     if isinstance(kwargs, dict):
-        kwargs.pop("stored_login_grant", None)   # #7916: only the agent tasks keep it (begin_stored_login_grant, first)
+        # #7916: drop the refresh grant; agent tasks took it first (test_only_the_three_agent_tasks_keep_the_grant)
+        kwargs.pop("stored_login_grant", None)
     try:
         read_envelope(kwargs or {}, supported_capabilities() | frozenset(extra))
     except EnvelopeRejected as exc:
