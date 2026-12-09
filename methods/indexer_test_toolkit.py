@@ -35,6 +35,9 @@ from ..utils.context_guard import (
 )
 from ..utils.credential_resolver import attach_credential_resolver, governed_credential_code
 from ..utils.envelope_guard import enforce_envelope
+from ..utils.stored_login_refresher import (
+    attach_stored_login_refresher, begin_stored_login_grant, end_stored_login_grant,
+)
 from ..utils.internal_run_token import attach_run_token, begin_run_token, end_run_token
 from ..utils.funcs import (
     normalize_mcp_auth_metadata_urls,
@@ -530,6 +533,7 @@ class Method:  # pylint: disable=E1101,R0903,W0201
         log.debug(f'indexer_test_toolkit_tool start stream_id={stream_id}, message_id={message_id}')
         # #7214/#7229: an admitted toolkit run's token, out of the kwargs before anything reads or copies them
         run_token = begin_run_token(kwargs)
+        slr_grant = begin_stored_login_grant(kwargs)  # #7916: same, for the stored-login refresh grant
         #
         try:
             enforce_envelope(kwargs)
@@ -544,6 +548,7 @@ class Method:  # pylint: disable=E1101,R0903,W0201
             raise
         finally:
             end_run_token(run_token)
+            end_stored_login_grant(slr_grant)
 
     @web.method()
     def _indexer_test_toolkit_tool_task(  # pylint: disable=R0914,R0915
@@ -699,6 +704,8 @@ class Method:  # pylint: disable=E1101,R0903,W0201
                 client, context_view, kwargs, local_event_node,
                 task_name="indexer_test_toolkit_tool", project_id=tasknode_task.meta.get("project_id"), rpc=run_rpc,
             )
+            # #7916: a stored-login token rejected mid-run is renewed through Main (only with a grant)
+            attach_stored_login_refresher(client, kwargs, task_name="indexer_test_toolkit_tool", rpc=run_rpc)
             # Seems like not used
             # Generate persistent tool_run_id for this execution
             # tool_run_id = str(uuid4())
