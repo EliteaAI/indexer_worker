@@ -8,6 +8,9 @@ updates:
       day: "monday"
       time: "04:00"
     open-pull-requests-limit: 5
+    ignore:
+      # Pylon preloads typing-extensions 4.15.0; anyio 4.15+ needs 4.16 (see requirements.txt)
+      - dependency-name: "anyio"
     groups:
       minor-and-patch:
         update-types: ["minor", "patch"]

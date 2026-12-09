@@ -1,6 +1,6 @@
 # elitea-sdk is now managed as a pylon plugin (elitea-sdk) — do not pin here
 
-azure-identity==1.16.1
+azure-identity==1.27.0
 
 langfuse>=5.2.0
 
