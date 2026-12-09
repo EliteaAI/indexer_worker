@@ -8,7 +8,8 @@ import time
 from .context_guard import PREDICT_RUN_ID_KWARGS_KEY, _log_info
 
 GRANT_KWARG = "stored_login_grant"
-TIMEOUT_S = 20
+# Main's worst case: lock wait 5 + provider 10 + rotation save 5 (elitea_core stored_login_refresh); a margin over it
+TIMEOUT_S = 30
 FAILURE_MEMORY_S = 5   # a refused or failed ask is not repeated by every waiting sub-agent
 
 

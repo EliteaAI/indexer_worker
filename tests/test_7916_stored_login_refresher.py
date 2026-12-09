@@ -195,3 +195,9 @@ def test_only_the_three_agent_tasks_keep_the_grant():
     for name in takers:
         text = (methods / name).read_text()
         assert text.index("begin_stored_login_grant(kwargs)") < text.index("enforce_envelope(kwargs)")
+
+
+def test_the_worker_waits_longer_than_main_can_take():
+    """Review finding: a worker giving up first keeps the 401 although Main rotated the login successfully.
+    Main's worst case = lock wait (5) + provider call (10) + rotation save RPC (5)."""
+    assert slr.TIMEOUT_S >= 5 + 10 + 5 + 5
