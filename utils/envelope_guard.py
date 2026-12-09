@@ -90,6 +90,8 @@ def enforce_envelope(kwargs, extra=()):
     The metric is bucketed (``KNOWN_CAPABILITIES`` or "unknown", at most ``MAX_REJECT_LABELS`` increments);
     the bounded full detail goes to the warning.
     """
+    if isinstance(kwargs, dict):
+        kwargs.pop("stored_login_grant", None)   # #7916: only the agent tasks keep it (begin_stored_login_grant, first)
     try:
         read_envelope(kwargs or {}, supported_capabilities() | frozenset(extra))
     except EnvelopeRejected as exc:
