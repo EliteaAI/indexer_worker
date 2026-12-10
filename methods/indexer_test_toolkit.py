@@ -103,6 +103,59 @@ def build_mcp_auth_metadata(
     return auth_metadata
 
 
+# The sign-in result crosses to the browser through the app frame, so it carries only what the sign-in dialog reads.
+SIGN_IN_METADATA_KEYS = (
+    'server_url', 'resource_metadata_url', 'resource_metadata', 'authorization_servers', 'provided_settings',
+)
+SIGN_IN_SETTINGS_KEYS = (
+    'mcp_client_id', 'scopes', 'oauth_app_id', 'credential_type', 'has_mcp_client_secret', 'has_pat',
+)
+
+
+def _sign_in_provided_settings(settings: Any) -> dict:
+    """The dialog's view of provided_settings: the allowed keys, and the fact that a client secret exists, never its value."""
+    if not isinstance(settings, dict):
+        return {}
+    kept = {key: copy(settings[key]) for key in SIGN_IN_SETTINGS_KEYS if settings.get(key) is not None}
+    if settings.get('mcp_client_secret'):
+        kept['has_mcp_client_secret'] = True
+    return kept
+
+
+def sign_in_auth_metadata(auth_metadata: Any) -> dict:
+    """Copy of build_mcp_auth_metadata output that is safe to return in the sign-in result.
+
+    Keeps the allowed top-level keys, and filters provided_settings at the top level and inside resource_metadata
+    (a SharePoint credential puts its masked client secret there). The input is not changed: the socket event
+    still sends it whole. A value that is not a dict gives {}.
+    """
+    if not isinstance(auth_metadata, dict):
+        return {}
+    kept = {}
+    for key in SIGN_IN_METADATA_KEYS:
+        value = auth_metadata.get(key)
+        if key == 'provided_settings':
+            value = _sign_in_provided_settings(value)
+        elif key == 'resource_metadata':
+            value = _sign_in_resource_metadata(value)
+        elif value is not None:
+            value = copy(value)
+        if value is not None and value != {}:
+            kept[key] = value
+    return kept
+
+
+def _sign_in_resource_metadata(resource_metadata: Any) -> dict:
+    """Public endpoint metadata as it is, with its provided_settings filtered."""
+    if not isinstance(resource_metadata, dict):
+        return {}
+    kept = {key: copy(value) for key, value in resource_metadata.items() if key != 'provided_settings'}
+    settings = _sign_in_provided_settings(resource_metadata.get('provided_settings'))
+    if settings:
+        kept['provided_settings'] = settings
+    return kept
+
+
 def safe_json_dumps(data: Any, indent: int = 2, fallback_prefix: str = "Serialization failed: ") -> str:
     """
     Safely serialize data to JSON string with fallback to str() if JSON serialization fails.
@@ -919,13 +972,18 @@ class Method:  # pylint: disable=E1101,R0903,W0201
                 response_metadata=auth_metadata,
             )
             # Return a response indicating authorization is needed
-            return {
+            sign_in_result = {
                 'success': False,
                 'error': str(e),
                 'toolkit_config': clean_toolkit_config,
                 'tool_name': tool_name,
                 'requires_authorization': True
             }
+            # The caller of a synchronous run has only this answer, so the sign-in dialog data rides along
+            sign_in_metadata = sign_in_auth_metadata(auth_metadata)
+            if sign_in_metadata:
+                sign_in_result['auth_metadata'] = sign_in_metadata
+            return sign_in_result
 
         except Exception as e:
             # A budget block is an expected policy outcome, not a toolkit failure. Both the
