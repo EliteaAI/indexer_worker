@@ -349,10 +349,79 @@ def test_the_result_metadata_drops_empty_and_unusable_input(harness):
     assert sign_in_auth_metadata({"provided_settings": {"other": "x"}}) == {}
     assert sign_in_auth_metadata({"resource_metadata": "not an object", "provided_settings": ["x"]}) == {}
     emptied = sign_in_auth_metadata({"resource_metadata": {"issuer": "i", "provided_settings": {"x": 1}}})
-    assert emptied == {"resource_metadata": {"issuer": "i"}}
+    assert emptied == {}
     for not_a_dict in (None, [], "text", 0, ()):
         assert sign_in_auth_metadata(not_a_dict) == {}
     assert sign_in_auth_metadata({}) == {}
+
+
+def test_resource_metadata_keeps_only_the_keys_the_dialog_reads(harness):
+    raw = sharepoint_payload()
+    raw["resource_metadata"]["client_secret"] = "raw-client-secret"
+    raw["resource_metadata"]["api_key"] = "raw-api-key"
+
+    kept = harness.module.sign_in_auth_metadata(raw)["resource_metadata"]
+
+    assert set(kept) == {
+        "authorization_servers", "oauth_authorization_server", "scopes_supported", "provided_settings",
+    }
+    assert kept["authorization_servers"] == ["https://login.example/tenant/v2.0"]
+    assert kept["scopes_supported"] == ["Sites.Read.All"]
+    dumped = json.dumps(kept)
+    assert "raw-client-secret" not in dumped and "raw-api-key" not in dumped
+
+
+def test_the_authorization_server_keeps_only_its_discovery_keys(harness):
+    raw = sharepoint_payload()
+    raw["resource_metadata"]["oauth_authorization_server"]["client_secret"] = "raw-client-secret"
+    raw["resource_metadata"]["oauth_authorization_server"]["grant_types_supported"] = ["authorization_code"]
+
+    kept = harness.module.sign_in_auth_metadata(raw)["resource_metadata"]["oauth_authorization_server"]
+
+    assert kept == {
+        "issuer": "https://login.example/tenant/v2.0",
+        "authorization_endpoint": AUTHORIZATION_ENDPOINT,
+        "token_endpoint": TOKEN_ENDPOINT,
+        "grant_types_supported": ["authorization_code"],
+    }
+
+
+def test_a_top_level_value_that_is_not_plain_is_dropped(harness):
+    raw = sharepoint_payload()
+    raw["server_url"] = {"url": SERVER_URL, "token": "raw-token"}
+    raw["authorization_servers"] = [{"issuer": "x", "token": "raw-token"}]
+
+    kept = harness.module.sign_in_auth_metadata(raw)
+
+    assert "server_url" not in kept
+    assert "authorization_servers" not in kept
+    assert "raw-token" not in json.dumps(kept)
+    assert kept["resource_metadata_url"] == f"{SERVER_URL}/.well-known/oauth-protected-resource"
+
+
+def test_a_settings_value_that_is_not_plain_is_dropped(harness):
+    raw = sharepoint_payload()
+    raw["provided_settings"] = {"mcp_client_id": "cid", "scopes": {"read": True, "password": "raw-password"}}
+    raw["resource_metadata"]["provided_settings"]["scopes"] = {"read": True, "password": "raw-password"}
+
+    kept = harness.module.sign_in_auth_metadata(raw)
+
+    assert kept["provided_settings"] == {"mcp_client_id": "cid"}
+    assert "scopes" not in kept["resource_metadata"]["provided_settings"]
+    assert kept["resource_metadata"]["provided_settings"]["mcp_client_id"] == "app-client-id"
+    assert "raw-password" not in json.dumps(kept)
+
+
+def test_a_platform_held_secret_flag_is_kept(harness):
+    raw = {
+        "provided_settings": {"has_mcp_client_secret": True, "mcp_client_id": "cid"},
+        "resource_metadata": {"provided_settings": {"has_mcp_client_secret": True}},
+    }
+
+    kept = harness.module.sign_in_auth_metadata(raw)
+
+    assert kept["provided_settings"] == {"mcp_client_id": "cid", "has_mcp_client_secret": True}
+    assert kept["resource_metadata"]["provided_settings"] == {"has_mcp_client_secret": True}
 
 
 def test_the_result_metadata_does_not_change_its_input(harness):
