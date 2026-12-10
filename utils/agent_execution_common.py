@@ -65,6 +65,7 @@ from .parallel_dispatch_contract import (
 )
 from .usage_skill_callback import UsageSkillCallback, collect_disclosed_skills, subagent_skill_registries
 from .usage_skill_events import fresh_dispatch_mentions
+from .usage_capability_callback import UsageCapabilityCallback
 from .usage_tool_callback import UsageToolCallback
 from .usage_tool_events import (
     build_attribution,
@@ -628,6 +629,18 @@ def create_usage_skill_callback(
         subagent_skill_registries(kwargs.get('application')),
         fresh_dispatch_mentions(kwargs),
     )
+
+
+def create_usage_capability_callback(
+    plugin_config: Dict[str, Any],
+    kwargs: Dict[str, Any],
+    task_meta: Dict[str, Any],
+    task_id: str,
+):
+    """UsageCapabilityCallback for a turn that carries a discovery registry while usage metering is on (#6748)."""
+    if not usage_enabled(plugin_config) or 'project_capabilities' not in (kwargs or {}):
+        return None
+    return UsageCapabilityCallback(build_attribution(kwargs, task_meta, task_id))
 
 
 def create_langfuse_callback_with_metadata(
@@ -1765,6 +1778,8 @@ def build_parent_reconcile_payload(parent_kwargs: Dict[str, Any]) -> Dict[str, A
         'return_chat_history',
         'execution_generation',
         'attached_skills', 'project_skills', 'invoked_skills', 'project_context', 'builder',
+        # The re-invoked parent keeps the discovery registry of its turn (#6748)
+        'project_capabilities',
         # A parked parent emits no full_message, so the reconcile re-invoke is what
         # persists the turn. Never fed to the model.
         'applied_skills',

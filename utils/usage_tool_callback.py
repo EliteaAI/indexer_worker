@@ -29,6 +29,7 @@ from langchain_core.callbacks import BaseCallbackHandler  # pylint: disable=E040
 
 from pylon.core.tools import log
 
+from .usage_capability_events import discovery_meta
 from .usage_tool_events import record_tool_event
 
 
@@ -58,6 +59,7 @@ class UsageToolCallback(BaseCallbackHandler):
                 for key in ("parent_agent_name", "toolkit_type")
                 if isinstance(tool_meta.get(key), str) and tool_meta.get(key)
             }
+            meta.update(discovery_meta(tool_meta))
             self._open[str(run_id)] = {
                 "name": name,
                 "started": monotonic(),
