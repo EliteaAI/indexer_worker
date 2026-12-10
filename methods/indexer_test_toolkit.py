@@ -110,24 +110,57 @@ SIGN_IN_METADATA_KEYS = (
 SIGN_IN_SETTINGS_KEYS = (
     'mcp_client_id', 'scopes', 'oauth_app_id', 'credential_type', 'has_mcp_client_secret', 'has_pat',
 )
+SIGN_IN_RESOURCE_KEYS = ('authorization_servers', 'oauth_authorization_server', 'scopes_supported', 'resource')
+SIGN_IN_DISCOVERY_KEYS = (
+    'issuer', 'authorization_endpoint', 'token_endpoint', 'registration_endpoint', 'revocation_endpoint',
+    'userinfo_endpoint', 'grant_types_supported', 'code_challenge_methods_supported',
+    'token_endpoint_auth_methods_supported', 'scopes_supported',
+)
+
+
+def _is_plain_value(value: Any) -> bool:
+    """A string, a number, a bool, or a list of strings: a value that cannot carry a nested key out."""
+    if isinstance(value, (str, int, float, bool)):
+        return True
+    return isinstance(value, list) and all(isinstance(item, str) for item in value)
+
+
+def _pick_plain(source: Any, allowed_keys: tuple) -> dict:
+    """The allowed keys of a dict whose value is plain. Everything else is dropped, so a new key never leaks."""
+    if not isinstance(source, dict):
+        return {}
+    return {key: copy(source[key]) for key in allowed_keys if _is_plain_value(source.get(key))}
 
 
 def _sign_in_provided_settings(settings: Any) -> dict:
     """The dialog's view of provided_settings: the allowed keys, and the fact that a client secret exists, never its value."""
-    if not isinstance(settings, dict):
-        return {}
-    kept = {key: copy(settings[key]) for key in SIGN_IN_SETTINGS_KEYS if settings.get(key) is not None}
-    if settings.get('mcp_client_secret'):
+    kept = _pick_plain(settings, SIGN_IN_SETTINGS_KEYS)
+    if isinstance(settings, dict) and settings.get('mcp_client_secret'):
         kept['has_mcp_client_secret'] = True
+    return kept
+
+
+def _sign_in_resource_metadata(resource_metadata: Any) -> dict:
+    """The keys of the protected resource metadata the dialog reads, plus its filtered provided_settings."""
+    if not isinstance(resource_metadata, dict):
+        return {}
+    kept = _pick_plain(resource_metadata, SIGN_IN_RESOURCE_KEYS)
+    server = _pick_plain(resource_metadata.get('oauth_authorization_server'), SIGN_IN_DISCOVERY_KEYS)
+    if server:
+        kept['oauth_authorization_server'] = server
+    settings = _sign_in_provided_settings(resource_metadata.get('provided_settings'))
+    if settings:
+        kept['provided_settings'] = settings
     return kept
 
 
 def sign_in_auth_metadata(auth_metadata: Any) -> dict:
     """Copy of build_mcp_auth_metadata output that is safe to return in the sign-in result.
 
-    Keeps the allowed top-level keys, and filters provided_settings at the top level and inside resource_metadata
-    (a SharePoint credential puts its masked client secret there). The input is not changed: the socket event
-    still sends it whole. A value that is not a dict gives {}.
+    Keeps only allowed keys with plain values (a string, a number, a bool or a list of strings) at each level:
+    the top level, resource_metadata, its oauth_authorization_server and both provided_settings (a SharePoint
+    credential puts its masked client secret in the nested one, which becomes a flag). The input is not changed:
+    the socket event still sends it whole. A value that is not a dict gives {}.
     """
     if not isinstance(auth_metadata, dict):
         return {}
@@ -138,21 +171,12 @@ def sign_in_auth_metadata(auth_metadata: Any) -> dict:
             value = _sign_in_provided_settings(value)
         elif key == 'resource_metadata':
             value = _sign_in_resource_metadata(value)
-        elif value is not None:
+        elif _is_plain_value(value):
             value = copy(value)
+        else:
+            value = None
         if value is not None and value != {}:
             kept[key] = value
-    return kept
-
-
-def _sign_in_resource_metadata(resource_metadata: Any) -> dict:
-    """Public endpoint metadata as it is, with its provided_settings filtered."""
-    if not isinstance(resource_metadata, dict):
-        return {}
-    kept = {key: copy(value) for key, value in resource_metadata.items() if key != 'provided_settings'}
-    settings = _sign_in_provided_settings(resource_metadata.get('provided_settings'))
-    if settings:
-        kept['provided_settings'] = settings
     return kept
 
 
