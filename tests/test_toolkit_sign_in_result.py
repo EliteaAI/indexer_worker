@@ -386,6 +386,16 @@ def test_the_authorization_server_keeps_only_its_discovery_keys(harness):
     }
 
 
+def test_an_authorization_server_that_is_not_an_object_is_dropped(harness):
+    raw = sharepoint_payload()
+    raw["resource_metadata"]["oauth_authorization_server"] = "https://login.example/tenant/v2.0"
+
+    kept = harness.module.sign_in_auth_metadata(raw)["resource_metadata"]
+
+    assert "oauth_authorization_server" not in kept
+    assert kept["authorization_servers"] == ["https://login.example/tenant/v2.0"]
+
+
 def test_a_top_level_value_that_is_not_plain_is_dropped(harness):
     raw = sharepoint_payload()
     raw["server_url"] = {"url": SERVER_URL, "token": "raw-token"}
