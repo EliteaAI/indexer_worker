@@ -70,6 +70,8 @@ from ..utils.agent_execution_common import (
     extract_response_content,
     build_output_message,
     maybe_emit_next_input_suggestion,
+    maybe_emit_chat_recap,
+    run_post_reply_generations,
     create_summarization_callbacks,
     get_child_dispatcher,
     detect_parked_dispatch,
@@ -684,15 +686,21 @@ class Method:  # pylint: disable=E1101,R0903,W0201
                     if langfuse_client
                     else None
                 )
-                maybe_emit_next_input_suggestion(
-                    local_event_node,
-                    client,
-                    kwargs.get("next_input_suggestion") or {},
-                    output['content'],
-                    stream_id,
-                    message_id,
-                    telemetry_callback=create_suggestion_audit_callback(tasknode_task.meta),
-                    on_telemetry_complete=on_suggestion_telemetry_complete,
+                # Concurrent so the extra wait is the longest timeout, not their sum
+                run_post_reply_generations(
+                    (maybe_emit_next_input_suggestion, dict(
+                        local_event_node=local_event_node, client=client,
+                        cfg=kwargs.get("next_input_suggestion") or {}, output_text=output['content'],
+                        stream_id=stream_id, message_id=message_id,
+                        telemetry_callback=create_suggestion_audit_callback(tasknode_task.meta),
+                        on_telemetry_complete=on_suggestion_telemetry_complete,
+                    )),
+                    (maybe_emit_chat_recap, dict(
+                        local_event_node=local_event_node, client=client, cfg=kwargs.get("chat_recap") or {},
+                        user_input=user_input, output_text=output['content'],
+                        chat_history=kwargs.get("chat_history"), message_id=message_id,
+                        telemetry_callback=create_suggestion_audit_callback(tasknode_task.meta),
+                    )),
                 )
 
             # Capture a HITL pause for the final task result so the reconcile gate
