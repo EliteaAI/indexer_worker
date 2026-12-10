@@ -110,7 +110,7 @@ SIGN_IN_METADATA_KEYS = (
 SIGN_IN_SETTINGS_KEYS = (
     'mcp_client_id', 'scopes', 'oauth_app_id', 'credential_type', 'has_mcp_client_secret', 'has_pat',
 )
-SIGN_IN_RESOURCE_KEYS = ('authorization_servers', 'oauth_authorization_server', 'scopes_supported', 'resource')
+SIGN_IN_RESOURCE_KEYS = ('authorization_servers', 'scopes_supported', 'resource')
 SIGN_IN_DISCOVERY_KEYS = (
     'issuer', 'authorization_endpoint', 'token_endpoint', 'registration_endpoint', 'revocation_endpoint',
     'userinfo_endpoint', 'grant_types_supported', 'code_challenge_methods_supported',
