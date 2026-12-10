@@ -17,7 +17,7 @@ def _load_target():
     log = type('L', (), {'warning': lambda *a, **k: None, 'debug': lambda *a, **k: None, 'info': lambda *a, **k: None})()
     ns = {'json': json, 'threading': threading, 'Optional': typing.Optional, 'Dict': typing.Dict,
           'Any': typing.Any, 'log': log}
-    names = {'maybe_emit_chat_recap', '_invoke_low_tier_bounded', 'run_post_reply_generations', '_recap_seed', '_CHAT_RECAP_PROMPT', '_EN_CHAT_RECAP_READY', '_RECAP_INPUT_CHARS'}
+    names = {'maybe_emit_chat_recap', '_invoke_low_tier_bounded', 'run_post_reply_generations', '_recent_messages', '_CHAT_RECAP_PROMPT', '_EN_CHAT_RECAP_READY', '_RECAP_INPUT_CHARS'}
     for node in ast.parse(source).body:
         name = getattr(node, 'name', None) or next((getattr(t, 'id', '') for t in getattr(node, 'targets', [])), '')
         if name in names:
@@ -81,6 +81,16 @@ def test_seed_from_history_when_no_previous_recap():
     history = [{'role': 'user', 'content': 'Plan Lisbon trip'}, {'role': 'assistant', 'content': [{'text': 'Sure'}]}]
     emit(node, Client(llm), {**CFG, 'previous_recap': ''}, 'next', 'reply', chat_history=history)
     assert 'Plan Lisbon trip' in llm.prompts[0] and 'assistant: Sure' in llm.prompts[0]
+
+
+def test_refresh_includes_the_turns_since_the_previous_recap():
+    # Refresh every 3 turns: the 2 skipped exchanges (4 messages) must reach the prompt, older ones must not
+    node, llm = Node(), LLM()
+    history = [{'role': 'user', 'content': f'msg {i}'} for i in range(10)]
+    emit(node, Client(llm), {**CFG, 'every_n_turns': 3}, 'latest', 'reply', chat_history=history)
+    prompt = llm.prompts[0]
+    assert all(f'msg {i}' in prompt for i in range(6, 10))
+    assert 'msg 5' not in prompt
 
 
 def test_skip_matrix_never_emits():

@@ -1396,22 +1396,23 @@ _RECAP_INPUT_CHARS = 4000
 
 _CHAT_RECAP_PROMPT = (
     "You maintain a short running recap of a chat so a reader can catch up at a glance. "
-    "Update the previous recap with the latest exchange.\n"
+    "Update the previous recap with the exchanges since it was written.\n"
     "Return ONLY the recap: 2-4 short sentences, plain text, no headings or lists, at most {max_chars} characters.\n"
     "Write in the same language as the conversation. Keep names, IDs, numbers and code exactly as written.\n"
     "Cover: the user's goal, key decisions or results so far, and what is still open.\n"
     "If nothing meaningful changed, return the previous recap unchanged.\n\n"
     "Previous recap:\n{previous}\n\n"
+    "Earlier messages since the previous recap:\n{since}\n\n"
     "Latest user message:\n{user}\n\n"
     "Latest assistant reply:\n{reply}\n\n"
     "Recap:"
 )
 
 
-def _recap_seed(chat_history) -> str:
-    """No recap yet: seed from the last few history messages so turn N covers more than one exchange."""
+def _recent_messages(chat_history, count: int) -> str:
+    """Last `count` history messages as plain lines, each cut to stay within the prompt budget."""
     lines = []
-    for msg in (chat_history or [])[-6:]:
+    for msg in (chat_history or [])[-count:] if count > 0 else []:
         if not isinstance(msg, dict):
             continue
         content = msg.get("content")
@@ -1419,7 +1420,7 @@ def _recap_seed(chat_history) -> str:
             content = " ".join(str(c.get("text", "")) for c in content if isinstance(c, dict))
         if content:
             lines.append(f"{msg.get('role', 'user')}: {str(content)[:800]}")
-    return ("(none yet; recent messages)\n" + "\n".join(lines)) if lines else "(none)"
+    return "\n".join(lines) or "(none)"
 
 
 def maybe_emit_chat_recap(
@@ -1444,7 +1445,10 @@ def maybe_emit_chat_recap(
         user_text = user_input if isinstance(user_input, str) else json.dumps(user_input, default=str)
         prompt = _CHAT_RECAP_PROMPT.format(
             max_chars=max_chars,
-            previous=(cfg.get("previous_recap") or _recap_seed(chat_history))[:_RECAP_INPUT_CHARS],
+            previous=(cfg.get("previous_recap") or "(none yet)")[:_RECAP_INPUT_CHARS],
+            # Turns between refreshes (or before the first recap) would otherwise never be seen
+            since=_recent_messages(chat_history, 2 * (int(cfg.get("every_n_turns", 3)) - 1)
+                                   if cfg.get("previous_recap") else 6)[:_RECAP_INPUT_CHARS],
             user=str(user_text or "")[:_RECAP_INPUT_CHARS],
             reply=output_text[:_RECAP_INPUT_CHARS],
         )
