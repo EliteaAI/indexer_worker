@@ -91,20 +91,30 @@ class TestRunConfiguration:
         assert payload["project_capabilities"] == REGISTRY
         assert configuration(FakeBus(), payload)["project_capabilities"] == REGISTRY
 
-    @pytest.mark.parametrize("path, task_name", [
-        ("methods/indexer_predict_agent.py", "indexer_predict_agent"), ("methods/indexer_agent.py", "indexer_agent")])
-    def test_both_agent_entry_points_hand_the_sdk_the_discovery_keys(self, path, task_name):
+    @pytest.mark.parametrize("path, task_name, extra, handed_over", [
+        ("methods/indexer_predict_agent.py", "indexer_predict_agent", {"client": "client"}, "discovery_configuration"),
+        ("methods/indexer_agent.py", "indexer_agent", {}, None)])
+    def test_both_agent_entry_points_hand_the_sdk_the_discovery_keys(self, path, task_name, extra, handed_over):
         tree = ast.parse((ROOT / path).read_text())
         [call] = [node for node in ast.walk(tree) if isinstance(node, ast.Call)
                   and ast.unparse(node.func) == "capability_configuration"]
-        update = next(node for node in ast.walk(tree) if isinstance(node, ast.Call)
-                      and call in node.args and ast.unparse(node.func).endswith(".update"))
+        [update] = [node for node in ast.walk(tree) if isinstance(node, ast.Call)
+                    and ast.unparse(node.func).replace('"', "'") == "invoke_config['configurable'].update"
+                    and (call in node.args or [ast.unparse(arg) for arg in node.args] == [handed_over])]
 
-        assert ast.unparse(update.func).replace('"', "'") == "invoke_config['configurable'].update"
         assert [ast.unparse(arg) for arg in call.args] == ["kwargs", "run_rpc", "context_view"]
         assert {kw.arg: ast.unparse(kw.value).replace('"', "'") for kw in call.keywords} == {
             "task_name": f"'{task_name}'", "project_id": "tasknode_task.meta.get('project_id')",
-            "message_id": "message_id"}
+            "message_id": "message_id", **extra}
+        assert update is not None
+
+    def test_the_chat_task_builds_the_discovery_keys_before_the_rest_of_its_configuration(self):
+        source = (ROOT / "methods/indexer_predict_agent.py").read_text()
+
+        assert source.index("discovery_configuration = capability_configuration(") \
+            < source.index("should_continue = kwargs.get('should_continue', False)") \
+            < source.index('invoke_config["configurable"].update(discovery_configuration)')
+        assert source.index("client = create_elitea_client(") < source.index("discovery_configuration = capability_configuration(")
 
 
 class TestFetchRequest:

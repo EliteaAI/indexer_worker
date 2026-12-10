@@ -16,6 +16,9 @@ it. It lives in the callable only, which never shows it and is never pickled.
 
 import contextvars
 
+from pylon.core.tools import log
+
+from .capability_ranker import RANK_TIMEOUT_S, CapabilityRanker, query_embedder
 from .context_guard import PREDICT_RUN_ID_KWARGS_KEY
 
 TICKET_KWARG = "capability_ticket"
@@ -116,10 +119,38 @@ class CapabilityFetcher:
             return refusal(NOT_AVAILABLE)
         return checked_reply(reply)
 
+    def has_run_identity(self) -> bool:
+        return bool(self._run_identity())
 
-def capability_configuration(kwargs, rpc, context_view, *, task_name, project_id, message_id) -> dict:
+    def rank(self, queries: list):
+        """Main's scores for the run's query vectors, one result per query; None when Main did not answer them."""
+        identity = self._run_identity()
+        if not identity:
+            return None
+        reply = self._rpc.proxy(RANK_TIMEOUT_S).restricted_rank_discovered_capabilities(
+            project_id=self._project_id,
+            **identity,
+            caller={"kind": "indexer_worker", "task_name": self._task_name, "run_id": self._run_id},
+            message_id=self._message_id,
+            execution_generation=self._execution_generation,
+            queries=queries,
+        )
+        results = reply.get("results") if isinstance(reply, dict) and reply.get("ok") is True else None
+        return results if isinstance(results, list) else None
+
+
+def embedding_ranking(registry) -> dict:
+    """Main's marker of a registry it can rank by embeddings: the model and the wait; empty for keywords."""
+    marker = registry.get("ranking") if isinstance(registry, dict) else None
+    usable = isinstance(marker, dict) and marker.get("mode") == "embeddings" and isinstance(marker.get("model"), str) \
+        and isinstance(marker.get("wait_ms"), int) and not isinstance(marker.get("wait_ms"), bool)
+    return marker if usable else {}
+
+
+def capability_configuration(kwargs, rpc, context_view, *, task_name, project_id, message_id, client=None) -> dict:  # pylint: disable=R0913
     """The run configuration keys of discovery: the registry as the payload carried it and the fetch callable, or
-    nothing when the payload carries no registry (discovery off, an agent chat, a sub-agent)."""
+    nothing when the payload carries no registry (discovery off, an agent chat, a sub-agent). A registry Main marked
+    for embeddings also gets the ranking callable, already scoring the user's request."""
     if PROJECT_CAPABILITIES_KEY not in kwargs:
         return {}
     fetcher = CapabilityFetcher(
@@ -132,4 +163,32 @@ def capability_configuration(kwargs, rpc, context_view, *, task_name, project_id
         message_id=message_id,
         execution_generation=kwargs.get("execution_generation"),
     )
-    return {PROJECT_CAPABILITIES_KEY: kwargs[PROJECT_CAPABILITIES_KEY], "capability_fetcher": fetcher}
+    configuration = {PROJECT_CAPABILITIES_KEY: kwargs[PROJECT_CAPABILITIES_KEY], "capability_fetcher": fetcher}
+    ranking = embedding_ranking(kwargs[PROJECT_CAPABILITIES_KEY])
+    if ranking and client is not None:
+        ranker = ranker_for(kwargs, fetcher, client, ranking)
+        if ranker is not None:
+            configuration["capability_ranker"] = ranker
+    return configuration
+
+
+def ranker_for(kwargs, fetcher, client, ranking):
+    """The run's ranking callable, already scoring the request when that helps; None when it cannot be built, and the
+    run ranks by keywords."""
+    if not fetcher.has_run_identity():
+        return None
+    # A reconcile continues the parked turn: like a resume, it ranks with the scores Main kept for it
+    resumed = bool(kwargs.get("hitl_resume") or kwargs.get("mcp_auth_resume") or kwargs.get("should_continue")
+                   or kwargs.get("parallel_reconcile"))
+    try:
+        ranker = CapabilityRanker(
+            fetcher.rank, query_embedder(client, ranking["model"]), wait_s=ranking["wait_ms"] / 1000, resumed=resumed,
+        )
+        # A resumed run ranks the request it paused on, which Main kept scores for; what it was sent is its decision.
+        # A registry listed in full is never ranked for the request, only for searches
+        if not resumed and ranking.get("embed_request_early") is True:
+            ranker.start(kwargs.get("user_input"), kwargs.get("supports_vision", True))
+    except Exception as exc:  # pylint: disable=W0718
+        log.warning("[Capabilities] Ranking by keywords: no embedding client (%s)", type(exc).__name__)
+        return None
+    return ranker

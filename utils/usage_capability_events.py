@@ -38,6 +38,7 @@ SOURCE_RUN_AGENT = "run_agent"
 SOURCE_LOAD_TOOLKIT = "load_toolkit"
 SOURCES = frozenset((SOURCE_SEARCH, SOURCE_RUN_AGENT, SOURCE_LOAD_TOOLKIT))
 SOURCE_UNUSED = "unused_offer"
+SOURCE_RANKING = "ranking"
 OUTCOME_DISPATCHED = "dispatched"
 OFFERED_BY = frozenset(("listed", "suggested", "searched"))
 REFERENCE = re.compile(r"^(?:agent|pipeline|toolkit):[1-9][0-9]{0,9}$")
@@ -96,6 +97,26 @@ def record_capability_call(  # pylint: disable=R0913
         )
     except Exception as exc:  # pylint: disable=W0703
         log.warning("usage: failed to build capability usage event: %s", exc)
+        return
+    _write(_INSERT_SQL, params, "capability")
+
+
+def record_ranking(attribution, call_key, scored, unscored):
+    """One row per ranking the run asked for: whether its texts were ranked by embeddings, fell back to keywords, or
+    both, with the counts. Never raises."""
+    if not attribution or not attribution.get("project_id") or _non_negative_int(scored) is None \
+            or _non_negative_int(unscored) is None:
+        return
+    try:
+        outcome = "embeddings" if not unscored else "keywords" if not scored else "mixed"
+        params = _row_params(
+            attribution, f"capability:{_correlation(attribution)}:{SOURCE_RANKING}:{attribution.get('task_id')}:{call_key}",
+            attribution,
+            event_type=EVENT_TYPE_CAPABILITY, tool_name=None, duration_ms=None, is_error=False,
+            meta=json.dumps({"source": SOURCE_RANKING, "outcome": outcome, "scored": scored, "unscored": unscored}),
+        )
+    except Exception as exc:  # pylint: disable=W0703
+        log.warning("usage: failed to build ranking usage event: %s", exc)
         return
     _write(_INSERT_SQL, params, "capability")
 
