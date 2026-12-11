@@ -26,6 +26,9 @@ from pylon.core.tools import web
 from ..utils.context_guard import ContextRejected, RunRpcNode, enforce_execution_context, rejection_message
 from ..utils.credential_resolver import attach_credential_resolver, governed_credential_code, governed_text
 from ..utils.capability_fetcher import begin_capability_ticket, capability_configuration, end_capability_ticket
+from ..utils.stored_login_refresher import (
+    attach_stored_login_refresher, begin_stored_login_grant, end_stored_login_grant,
+)
 from ..utils.internal_run_token import attach_run_token, begin_run_token, end_run_token, platform_bearer
 from ..utils.envelope_guard import enforce_envelope
 from ..utils.exceptions import InternalSDKError, PipelineConfigurationError
@@ -147,6 +150,7 @@ class Method:  # pylint: disable=E1101,R0903,W0201
         # #7214: the run token leaves the kwargs before anything reads or copies them
         run_token = begin_run_token(kwargs)
         capability_ticket = begin_capability_ticket(kwargs)
+        slr_grant = begin_stored_login_grant(kwargs)  # #7916: same, for the stored-login refresh grant
         try:
             enforce_envelope(kwargs)
             # Extract client args - will be used to create EliteAClient after fork
@@ -202,6 +206,7 @@ class Method:  # pylint: disable=E1101,R0903,W0201
         finally:
             end_capability_ticket(capability_ticket)
             end_run_token(run_token)
+            end_stored_login_grant(slr_grant)
 
     @web.method()
     def _indexer_agent_task(  # pylint: disable=R0914,R0915
@@ -307,6 +312,8 @@ class Method:  # pylint: disable=E1101,R0903,W0201
             task_name="indexer_agent", project_id=tasknode_task.meta.get("project_id"),
             rpc=run_rpc,
         )
+        # #7916: a stored-login token rejected mid-run is renewed through Main (only with a grant)
+        attach_stored_login_refresher(client, kwargs, task_name="indexer_agent", rpc=run_rpc)
 
         should_continue = kwargs.get('should_continue', False)
         hitl_resume = kwargs.get('hitl_resume', False)
