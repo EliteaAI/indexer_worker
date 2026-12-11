@@ -306,3 +306,82 @@ def test_the_unused_capability_event_logs_no_missing_mapper_key(monkeypatch):
     custom.on_custom_event('capability_unused', {'offered_by': 'suggested', 'offered': 1, 'unused': 1, 'refs': []},
                            run_id=uuid.uuid4(), metadata={})
     assert errors == []
+
+
+class TestRankingRows:
+    @pytest.mark.parametrize("scored, unscored, outcome", [(2, 0, "embeddings"), (0, 1, "keywords"), (1, 2, "mixed")])
+    def test_each_ranking_is_one_row_saying_what_ranked_its_texts(self, rows, scored, unscored, outcome):  # noqa: F811
+        callback = capability_callback.UsageCapabilityCallback(dict(AGENT_RUN))
+
+        callback.record_ranking(scored, unscored)
+        callback.on_chain_end({}, run_id=uuid.uuid4())
+
+        [row] = capability_rows(rows)
+        assert meta_of(row) == {"source": "ranking", "outcome": outcome, "scored": scored, "unscored": unscored}
+        assert (row["tool_name"], row["is_error"]) == (None, False)
+
+    def test_two_rankings_of_a_run_are_two_rows(self, rows):  # noqa: F811
+        callback = capability_callback.UsageCapabilityCallback(dict(AGENT_RUN))
+
+        callback.record_ranking(1, 0)
+        callback.record_ranking(0, 1)
+        callback.on_chain_end({}, run_id=uuid.uuid4())
+
+        assert len({row["idempotency_key"] for row in capability_rows(rows)}) == 2
+
+    def test_no_row_is_written_before_the_run_ends(self, rows):  # noqa: F811
+        callback = capability_callback.UsageCapabilityCallback(dict(AGENT_RUN))
+
+        callback.record_ranking(1, 0)
+        callback.on_chain_end({}, run_id=uuid.uuid4(), parent_run_id=uuid.uuid4())
+        assert capability_rows(rows) == []
+
+        callback.on_chain_error(RuntimeError("stopped"), run_id=uuid.uuid4())
+        assert [meta_of(row)["outcome"] for row in capability_rows(rows)] == ["embeddings"]
+
+    def test_a_ranking_is_written_once_the_model_call_after_it_has_answered(self, rows):  # noqa: F811
+        callback = capability_callback.UsageCapabilityCallback(dict(AGENT_RUN))
+        callback.record_ranking(1, 0)
+
+        callback.on_llm_end(object(), run_id=uuid.uuid4())
+
+        assert [meta_of(row)["outcome"] for row in capability_rows(rows)] == ["embeddings"]
+
+    def test_tasks_of_one_message_number_their_rankings_apart(self, rows):  # noqa: F811
+        for task_id in ("task-1", "task-2"):
+            callback = capability_callback.UsageCapabilityCallback({**AGENT_RUN, "task_id": task_id})
+            callback.record_ranking(1, 0)
+            callback.on_chain_end({}, run_id=uuid.uuid4())
+
+        assert len({row["idempotency_key"] for row in capability_rows(rows)}) == 2
+
+    def test_a_parked_run_writes_its_rankings_with_its_parked_calls(self, rows):  # noqa: F811
+        callback = capability_callback.UsageCapabilityCallback(dict(AGENT_RUN))
+        callback.record_ranking(0, 1)
+
+        callback.record_parked_runs([])
+
+        assert [meta_of(row)["outcome"] for row in capability_rows(rows)] == ["keywords"]
+
+    def test_rankings_written_at_two_ends_keep_distinct_numbers(self, rows):  # noqa: F811
+        callback = capability_callback.UsageCapabilityCallback(dict(AGENT_RUN))
+        callback.record_ranking(1, 0)
+        callback.record_parked_runs([])
+        callback.record_ranking(0, 1)
+        callback.on_chain_end({}, run_id=uuid.uuid4())
+
+        assert len({row["idempotency_key"] for row in capability_rows(rows)}) == 2
+
+    @pytest.mark.parametrize("scored, unscored", [(None, 1), (1, "many"), (-1, 0), (True, 0)])
+    def test_counts_that_are_not_counts_write_nothing(self, rows, scored, unscored):  # noqa: F811
+        callback = capability_callback.UsageCapabilityCallback(dict(AGENT_RUN))
+        callback.record_ranking(scored, unscored)
+        callback.on_chain_end({}, run_id=uuid.uuid4())
+
+        assert capability_rows(rows) == []
+
+    def test_the_chat_task_hands_the_ranker_its_recorder(self):
+        source = (pathlib.Path(__file__).resolve().parents[1] / "methods/indexer_predict_agent.py").read_text()
+
+        assert ('discovery_configuration["capability_ranker"].on_ranked = usage_capability_callback.record_ranking'
+                in source)

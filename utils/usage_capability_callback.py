@@ -29,6 +29,7 @@ from .usage_capability_events import (
     personal_credential_meta,
     record_capability_call,
     record_parked_runs,
+    record_ranking,
     record_unused_offer,
 )
 
@@ -57,6 +58,8 @@ class UsageCapabilityCallback(BaseCallbackHandler):
     def __init__(self, attribution: dict):
         self._attribution = attribution
         self._open = {}
+        self._rankings = []
+        self._rankings_written = 0
 
     def on_tool_start(self, *args, run_id: UUID, **kwargs):
         """Callback"""
@@ -85,8 +88,35 @@ class UsageCapabilityCallback(BaseCallbackHandler):
         if name == CAPABILITY_UNUSED_EVENT:
             record_unused_offer(self._attribution, data)
 
+    def record_ranking(self, scored, unscored):
+        """Note a ranking the run's discovery asked for (the ranker calls this, before a model call); its row is written
+        once that model call has answered, so the usage database never delays a turn's first token."""
+        self._rankings.append((scored, unscored))
+
+    def write_rankings(self):
+        """One row per ranking noted so far, numbered in order across the run."""
+        noted, self._rankings = self._rankings, []
+        for scored, unscored in noted:
+            self._rankings_written += 1
+            record_ranking(self._attribution, self._rankings_written, scored, unscored)
+
+    def on_llm_end(self, *args, **kwargs):
+        """Callback"""
+        self.write_rankings()
+
+    def on_chain_end(self, outputs, *, run_id: UUID, parent_run_id=None, **kwargs):
+        """Callback"""
+        if parent_run_id is None:
+            self.write_rankings()
+
+    def on_chain_error(self, error, *, run_id: UUID, parent_run_id=None, **kwargs):
+        """Callback"""
+        if parent_run_id is None:
+            self.write_rankings()
+
     def record_parked_runs(self, parallel_dispatch):
         """The run_agent calls of a parked parent, which run as child tasks and fire no tool event here."""
+        self.write_rankings()
         record_parked_runs(self._attribution, parallel_dispatch)
 
     def _finish(self, run_id, text, failed):

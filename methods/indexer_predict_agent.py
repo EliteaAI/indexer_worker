@@ -321,6 +321,12 @@ class Method:  # pylint: disable=E1101,R0903,W0201
         # #7916: a stored-login token rejected mid-run is renewed through Main (only with a grant)
         attach_stored_login_refresher(client, kwargs, task_name="indexer_predict_agent", rpc=run_rpc)
 
+        # Built here, not with the rest of the configuration: the embedding of the user's request for discovery
+        # runs while the run is set up (#6748)
+        discovery_configuration = capability_configuration(
+            kwargs, run_rpc, context_view, task_name="indexer_predict_agent",
+            project_id=tasknode_task.meta.get("project_id"), message_id=message_id, client=client,
+        )
         should_continue = kwargs.get('should_continue', False)
         hitl_resume = kwargs.get('hitl_resume', False)
         hitl_action = kwargs.get('hitl_action', 'approve')
@@ -533,6 +539,8 @@ class Method:  # pylint: disable=E1101,R0903,W0201
             )
             if usage_capability_callback:
                 callbacks.append(usage_capability_callback)
+                if "capability_ranker" in discovery_configuration:
+                    discovery_configuration["capability_ranker"].on_ranked = usage_capability_callback.record_ranking
 
             # Resolve filepath: image URLs in current turn — single S3 read per image
             user_input, image_thumbnails = resolve_filepath_images(user_input, client)
@@ -570,10 +578,7 @@ class Method:  # pylint: disable=E1101,R0903,W0201
             invoke_config["configurable"]["invoked_skills"] = kwargs.get("invoked_skills") or []
             invoke_config["configurable"]["attached_skills"] = kwargs.get("attached_skills") or []
             invoke_config["configurable"]["project_skills"] = kwargs.get("project_skills") or []
-            invoke_config["configurable"].update(capability_configuration(
-                kwargs, run_rpc, context_view, task_name="indexer_predict_agent",
-                project_id=tasknode_task.meta.get("project_id"), message_id=message_id,
-            ))
+            invoke_config["configurable"].update(discovery_configuration)
             invoke_config["configurable"]["skill_scratch"] = kwargs.get("skill_scratch")
             # Segments the platform's input guardrail already inspected this turn (#6886)
             invoke_config["configurable"][INSPECTED_CONFIG_KEY] = inspected_segments(kwargs)
