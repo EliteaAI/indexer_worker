@@ -19,7 +19,8 @@ from pylon.core.tools import log
 
 from .input_guardrail import redact_span_text
 
-RANK_TIMEOUT_S = 2
+EMBED_TIMEOUT_S = 1.5
+RANK_TIMEOUT_S = 1.5
 MAX_TEXTS_PER_CALL = 4
 
 
@@ -124,7 +125,10 @@ class CapabilityRanker:
 
     def _answered(self, thread, holder, count: int, timeout_s: float) -> list:
         thread.join(timeout_s)
-        return list(holder) if not thread.is_alive() and len(holder) == count else [None] * count
+        if thread.is_alive():
+            log.info("[Capabilities] Ranking %d text(s) by keywords: no similarity scores within %.1f s", count, timeout_s)
+            return [None] * count
+        return list(holder) if len(holder) == count else [None] * count
 
     def __call__(self, texts) -> list:
         texts = list(texts)[:MAX_TEXTS_PER_CALL] if isinstance(texts, (list, tuple)) else []
@@ -138,7 +142,10 @@ class CapabilityRanker:
             holder = []
             thread = Thread(target=self._run, args=([safe[text] for text in fresh], holder), daemon=True)
             thread.start()
-            answers.update(zip(fresh, self._answered(thread, holder, len(fresh), RANK_TIMEOUT_S)))
+            # How long the run waits, not a cap on each step: scores later than this are dropped for keywords.
+            # A resumed run first asks for the scores Main kept
+            budget = EMBED_TIMEOUT_S + RANK_TIMEOUT_S * (2 if self._resumed else 1)
+            answers.update(zip(fresh, self._answered(thread, holder, len(fresh), budget)))
         ranked = [answers.get(text) for text in texts]
         self._report(ranked)
         return ranked
@@ -157,6 +164,6 @@ class CapabilityRanker:
 def query_embedder(client, model: str):
     """Embeds texts with the project's model, once, with no retry: a slow or failing call means keywords."""
     embeddings = client.get_embeddings(
-        model, request_timeout=RANK_TIMEOUT_S, max_retries=0, check_embedding_ctx_length=False,
+        model, request_timeout=EMBED_TIMEOUT_S, max_retries=0, check_embedding_ctx_length=False,
     )
     return embeddings.embed_documents

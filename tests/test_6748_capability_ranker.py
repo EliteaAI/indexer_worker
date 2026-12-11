@@ -119,7 +119,7 @@ class TestConfiguration:
         ranker_of(Bus(), client)([REQUEST])
 
         assert client.models == [MODEL]
-        assert client.settings == [{"request_timeout": capability_ranker.RANK_TIMEOUT_S, "max_retries": 0,
+        assert client.settings == [{"request_timeout": capability_ranker.EMBED_TIMEOUT_S, "max_retries": 0,
                                     "check_embedding_ctx_length": False}]
 
     def test_the_ranker_is_shared_by_reference_and_never_pickled_or_shown(self):
@@ -418,3 +418,42 @@ class TestReconcile:
 
         assert ranker([REQUEST, "weekly summary"]) == [None, None]
         assert client.embedded == [] and len(bus.requests) == 1
+
+
+class TestSearchBudget:
+    def test_a_search_waits_for_its_embedding_and_its_ranking_each_within_its_own_limit(self, monkeypatch):
+        monkeypatch.setattr(capability_ranker, "EMBED_TIMEOUT_S", 0.3)
+        monkeypatch.setattr(capability_ranker, "RANK_TIMEOUT_S", 0.3)
+
+        class SlowBus(Bus):
+            def rank(self, **request):
+                time.sleep(0.2)
+                return super().rank(**request)
+
+        class SlowClient(Client):
+            def embed(self, texts):
+                time.sleep(0.2)
+                return super().embed(texts)
+
+        ranker = ranker_of(SlowBus(), SlowClient(), user_input="")
+
+        assert ranker(["weekly summary"]) == [{"agent:42": 0.71, "toolkit:135": 0.2}]
+
+
+    def test_a_resumed_run_also_waits_for_its_lookup_of_kept_scores(self, monkeypatch):
+        monkeypatch.setattr(capability_ranker, "EMBED_TIMEOUT_S", 0.3)
+        monkeypatch.setattr(capability_ranker, "RANK_TIMEOUT_S", 0.3)
+
+        class SlowBus(Bus):
+            def rank(self, **request):
+                time.sleep(0.2)
+                return super().rank(**request)
+
+        class SlowClient(Client):
+            def embed(self, texts):
+                time.sleep(0.2)
+                return super().embed(texts)
+
+        ranker = ranker_of(SlowBus(), SlowClient(), user_input="", hitl_resume=True)
+
+        assert ranker(["weekly summary"]) == [{"agent:42": 0.71, "toolkit:135": 0.2}]
