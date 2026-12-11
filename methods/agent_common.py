@@ -148,6 +148,7 @@ from ..utils.node_interface import (
 from ..utils.input_guardrail import _audit_key, emit_audit_spans, merge_verdict
 from ..utils.parallel_dispatch_contract import is_fanout_child
 from ..utils.pipeline_trace import HITL_EVENTS, PipelineTraceRecorder
+from ..utils.usage_capability_callback import CAPABILITY_UNUSED_EVENT
 from ..utils.mcp_auth_tools import backfill_mcp_provided_settings, backfill_mcp_provided_settings_dict
 
 # Event node names
@@ -2784,6 +2785,9 @@ class EliteACustomCallback(BaseCallbackHandler):
         # Pipeline HITL node markers: nothing to emit, the interrupt itself travels as
         # agent_hitl_interrupt. EliteACallback records them on the node span (#7015).
         if name in HITL_EVENTS:
+            return
+
+        if name == CAPABILITY_UNUSED_EVENT:
             return
 
         event_key = f"agent_{name}"

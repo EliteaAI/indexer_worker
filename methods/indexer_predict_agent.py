@@ -25,6 +25,7 @@ from pylon.core.tools import web
 
 from ..utils.context_guard import ContextRejected, RunRpcNode, enforce_execution_context, rejection_message
 from ..utils.credential_resolver import attach_credential_resolver, governed_credential_code, governed_text
+from ..utils.capability_fetcher import begin_capability_ticket, capability_configuration, end_capability_ticket
 from ..utils.stored_login_refresher import (
     attach_stored_login_refresher, begin_stored_login_grant, end_stored_login_grant,
 )
@@ -57,6 +58,7 @@ from ..utils.agent_execution_common import (
     create_node_interface,
     ensure_thread_id,
     create_callbacks,
+    create_usage_capability_callback,
     create_usage_skill_callback,
     create_usage_tool_callback,
     create_langfuse_callback_with_metadata,
@@ -153,6 +155,7 @@ class Method:  # pylint: disable=E1101,R0903,W0201
         #
         # #7214: the run token leaves the kwargs before anything reads or copies them
         run_token = begin_run_token(kwargs)
+        capability_ticket = begin_capability_ticket(kwargs)
         slr_grant = begin_stored_login_grant(kwargs)  # #7916: same, for the stored-login refresh grant
         try:
             enforce_envelope(kwargs)
@@ -206,6 +209,7 @@ class Method:  # pylint: disable=E1101,R0903,W0201
             log.exception("indexer_predict_agent failed to start")
             raise
         finally:
+            end_capability_ticket(capability_ticket)
             end_run_token(run_token)
             end_stored_login_grant(slr_grant)
 
@@ -524,6 +528,11 @@ class Method:  # pylint: disable=E1101,R0903,W0201
             )
             if usage_skill_callback:
                 callbacks.append(usage_skill_callback)
+            usage_capability_callback = create_usage_capability_callback(
+                self.descriptor.config, kwargs, tasknode_task.meta, tasknode_task.id,
+            )
+            if usage_capability_callback:
+                callbacks.append(usage_capability_callback)
 
             # Resolve filepath: image URLs in current turn — single S3 read per image
             user_input, image_thumbnails = resolve_filepath_images(user_input, client)
@@ -561,6 +570,10 @@ class Method:  # pylint: disable=E1101,R0903,W0201
             invoke_config["configurable"]["invoked_skills"] = kwargs.get("invoked_skills") or []
             invoke_config["configurable"]["attached_skills"] = kwargs.get("attached_skills") or []
             invoke_config["configurable"]["project_skills"] = kwargs.get("project_skills") or []
+            invoke_config["configurable"].update(capability_configuration(
+                kwargs, run_rpc, context_view, task_name="indexer_predict_agent",
+                project_id=tasknode_task.meta.get("project_id"), message_id=message_id,
+            ))
             invoke_config["configurable"]["skill_scratch"] = kwargs.get("skill_scratch")
             # Segments the platform's input guardrail already inspected this turn (#6886)
             invoke_config["configurable"][INSPECTED_CONFIG_KEY] = inspected_segments(kwargs)
@@ -634,6 +647,8 @@ class Method:  # pylint: disable=E1101,R0903,W0201
                     kwargs, _parked['parallel_dispatch']
                 )
                 _parked['reconcile_payload'] = build_parent_reconcile_payload(kwargs)
+                if usage_capability_callback:
+                    usage_capability_callback.record_parked_runs(_parked['parallel_dispatch'])
                 log.info(
                     f'[PARALLEL] predict parent parked, dispatching '
                     f'{len(_parked["parallel_dispatch"])} child(ren) thread_id={thread_id}'
