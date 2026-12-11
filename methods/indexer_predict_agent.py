@@ -94,7 +94,7 @@ from ..utils.parallel_dispatch_contract import has_mcp_auth_interrupt, normalize
 from ..utils.usage_tool_events import (
     ATTRIBUTION_HEADER, attribution_header, attribution_signing_key, entity_from_application,
 )
-from ..utils import parallel_hitl_router, predict_router
+from ..utils import parallel_hitl_router, predict_router, run_progress
 from ..utils.usage_skill_callback import collect_disclosed_skills
 
 from pydantic import ValidationError
@@ -236,8 +236,10 @@ class Method:  # pylint: disable=E1101,R0903,W0201
         # Execute with optional tracing span
         # The run's one bus node: closed on every exit of the task, whatever the inner body does
         run_rpc = RunRpcNode()
+        progress = run_progress.TaskProgress()
+        result = None
         try:
-            return with_tracing_span(
+            result = with_tracing_span(
                 traceparent,
                 'indexer_predict_agent',
                 stream_id,
@@ -245,9 +247,12 @@ class Method:  # pylint: disable=E1101,R0903,W0201
                 str(tasknode_task.meta.get('project_id', '')),
                 self._indexer_predict_agent_task_inner,
                 memory, client_args, api_token, api_extra_headers,
-                stream_id=stream_id, message_id=message_id, run_rpc=run_rpc, **kwargs
+                stream_id=stream_id, message_id=message_id, run_rpc=run_rpc,
+                run_progress_holder=progress, **kwargs
             )
+            return result
         finally:
+            progress.finish(result)
             run_rpc.close()
 
     @web.method()
@@ -260,6 +265,7 @@ class Method:  # pylint: disable=E1101,R0903,W0201
             stream_id: Optional[str] = None,
             message_id: Optional[str] = None,
             run_rpc: Optional[RunRpcNode] = None,
+            run_progress_holder=None,
             **kwargs,
     ):
         """Inner predict agent task execution (separated for tracing)."""
@@ -269,6 +275,8 @@ class Method:  # pylint: disable=E1101,R0903,W0201
 
         # Setup event node
         local_event_node = setup_event_node(tasknode_task.multiprocessing_context)
+        run_progress_cb = run_progress_holder.start(tasknode_task, kwargs, local_event_node) \
+            if run_progress_holder is not None else None
         # One bus node per governed run, shared by validate and release; started on first use (a legacy run makes none).
         # The caller owns it and closes it on every exit; the closes below only keep the order before the event node stops.
         run_rpc = run_rpc if run_rpc is not None else RunRpcNode()
@@ -516,6 +524,8 @@ class Method:  # pylint: disable=E1101,R0903,W0201
             callbacks = [elitea_callback, elitea_custom_callback]
             if langfuse_callback:
                 callbacks.append(langfuse_callback)
+            if run_progress_cb is not None:
+                callbacks.append(run_progress_cb)
 
             # Audit trail does not depend on Langfuse (#6945).
             run_audit_callback = create_run_audit_callback(tasknode_task.meta)
