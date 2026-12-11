@@ -57,17 +57,33 @@ class FakeRedis:
         self.calls.append(("exists", key))
         return key in self.keys or (self.armed and key.startswith("progress_armed:"))
 
-    def eval(self, script, nkeys, snap_key, armed_key, field, blob, seq, run_blob, ttl):
+    def eval(self, script, nkeys, *args):
+        # Emulates _WRITE_LUA / _CLOSE_LUA semantics (tombstone, seq guard, final phase never downgraded)
         with self.lock:
+            if script is rp._CLOSE_LUA:
+                snap_key, field, run_blob, ttl = args
+                h = self.h.setdefault(snap_key, {})
+                self.calls.append(("close", field))
+                h.pop(field, None)
+                h["closed:" + field] = "1"
+                if run_blob:
+                    h["run"] = run_blob
+                return 1
+            snap_key, armed_key, field, blob, seq, run_blob, ttl = args
             self.calls.append(("eval", field))
             if not self.exists(armed_key):
                 return 0
-            cur = self.h.get(snap_key, {}).get(field)
+            h = self.h.setdefault(snap_key, {})
+            if "closed:" + field in h:
+                return 0
+            cur = h.get(field)
             if cur and json.loads(cur)["seq"] >= int(seq):
                 return 0
-            self.h.setdefault(snap_key, {})[field] = blob
+            h[field] = blob
             if run_blob:
-                self.h[snap_key]["run"] = run_blob
+                prev = json.loads(h["run"]) if "run" in h else {}
+                if prev.get("phase") not in ("finished", "failed"):
+                    h["run"] = run_blob
             return 1
 
     def hset(self, key, field, value):
@@ -203,6 +219,19 @@ def test_byte_budget_is_enforced():
     p.arm()
     raw = redis.h["run_progress:R"]["T1"]
     assert len(raw) <= rp.MAX_TASK_BYTES and json.loads(raw)["truncated"] is True
+
+
+def test_late_flush_after_close_cannot_revive_the_task_or_downgrade_the_phase():
+    redis, clock = FakeRedis(), Clock()
+    p = _progress(redis, clock, armed=True)
+    # A flush captured its blobs (running) but its Redis write lands only after close()
+    with p._lock:
+        p._dirty = True
+        stale_task, stale_run = p._task_blob(), p._run_blob("running")
+    p.close("finished")
+    p._write(redis, stale_task, stale_run, rp.RUNNING_TTL_S)
+    h = redis.h["run_progress:R"]
+    assert "T1" not in h and json.loads(h["run"])["phase"] == "finished"
 
 
 def test_close_outcomes():

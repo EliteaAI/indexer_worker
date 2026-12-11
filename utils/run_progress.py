@@ -26,14 +26,30 @@ DEFAULT_PUSH_INTERVAL_S = 2.0
 # Writes only while the run is still armed and never replace a newer snapshot of the same task
 _WRITE_LUA = """
 if redis.call('EXISTS', KEYS[2]) == 0 then return 0 end
+if redis.call('HEXISTS', KEYS[1], 'closed:' .. ARGV[1]) == 1 then return 0 end
 local cur = redis.call('HGET', KEYS[1], ARGV[1])
 if cur then
   local ok, prev = pcall(cjson.decode, cur)
   if ok and prev and prev['seq'] and tonumber(prev['seq']) >= tonumber(ARGV[3]) then return 0 end
 end
 redis.call('HSET', KEYS[1], ARGV[1], ARGV[2])
-if ARGV[4] ~= '' then redis.call('HSET', KEYS[1], 'run', ARGV[4]) end
+if ARGV[4] ~= '' then
+  local run = redis.call('HGET', KEYS[1], 'run')
+  local ok, prev = pcall(cjson.decode, run or '')
+  if not (ok and prev and (prev['phase'] == 'finished' or prev['phase'] == 'failed')) then
+    redis.call('HSET', KEYS[1], 'run', ARGV[4])
+  end
+end
 redis.call('EXPIRE', KEYS[1], tonumber(ARGV[5]))
+return 1
+"""
+
+# Task end: tombstone the task so a late in-flight flush cannot recreate it; a final phase is never downgraded
+_CLOSE_LUA = """
+redis.call('HDEL', KEYS[1], ARGV[1])
+redis.call('HSET', KEYS[1], 'closed:' .. ARGV[1], '1')
+if ARGV[2] ~= '' then redis.call('HSET', KEYS[1], 'run', ARGV[2]) end
+redis.call('EXPIRE', KEYS[1], tonumber(ARGV[3]))
 return 1
 """
 
@@ -184,11 +200,13 @@ class RunProgress(BaseCallbackHandler):
         key = SNAPSHOT_KEY.format(self.run_id)
         try:
             if outcome == "waiting_input":
-                self._write(client, self._task_blob(), self._run_blob("waiting_input"), PAUSED_TTL_S)
+                with self._lock:
+                    blob = self._task_blob()
+                self._write(client, blob, self._run_blob("waiting_input"), PAUSED_TTL_S)
             else:
-                client.hdel(key, self.task_id)
-                if self.is_root and outcome in ("finished", "failed"):
-                    self._write(client, None, self._run_blob(outcome), FINISHED_TTL_S)
+                final = self.is_root and outcome in ("finished", "failed")
+                client.eval(_CLOSE_LUA, 1, key, self.task_id, self._run_blob(outcome) if final else "",
+                            FINISHED_TTL_S if final else RUNNING_TTL_S)
         except Exception as exc:  # pylint: disable=W0703
             log.debug("run_progress: close write skipped (%s)", type(exc).__name__)
 
@@ -246,11 +264,7 @@ class RunProgress(BaseCallbackHandler):
         except Exception as exc:  # pylint: disable=W0703
             log.debug("run_progress: push skipped (%s)", type(exc).__name__)
 
-    def _write(self, client, task_blob: Optional[str], run_blob: Optional[str], ttl: int) -> None:
-        if task_blob is None:
-            client.hset(SNAPSHOT_KEY.format(self.run_id), RUN_FIELD, run_blob)
-            client.expire(SNAPSHOT_KEY.format(self.run_id), ttl)
-            return
+    def _write(self, client, task_blob: str, run_blob: Optional[str], ttl: int) -> None:
         client.eval(_WRITE_LUA, 2, SNAPSHOT_KEY.format(self.run_id), ARMED_KEY.format(self.run_id),
                     self.task_id, task_blob, json.loads(task_blob)["seq"], run_blob or "", ttl)
 
