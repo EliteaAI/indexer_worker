@@ -43,7 +43,8 @@ def _load_target():
     }
 
     for node in ast.parse(source).body:
-        is_target_func = isinstance(node, ast.FunctionDef) and node.name == 'maybe_emit_next_input_suggestion'
+        is_target_func = isinstance(node, ast.FunctionDef) and node.name in (
+            'maybe_emit_next_input_suggestion', '_invoke_low_tier_bounded')
         is_target_const = isinstance(node, ast.Assign) and any(
             getattr(target, 'id', '') == '_NEXT_INPUT_SUGGESTION_PROMPT' for target in node.targets
         )

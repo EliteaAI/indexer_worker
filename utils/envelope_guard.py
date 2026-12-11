@@ -90,6 +90,9 @@ def enforce_envelope(kwargs, extra=()):
     The metric is bucketed (``KNOWN_CAPABILITIES`` or "unknown", at most ``MAX_REJECT_LABELS`` increments);
     the bounded full detail goes to the warning.
     """
+    if isinstance(kwargs, dict):
+        # #7916: drop the refresh grant; agent tasks took it first (test_only_the_three_agent_tasks_keep_the_grant)
+        kwargs.pop("stored_login_grant", None)
     try:
         read_envelope(kwargs or {}, supported_capabilities() | frozenset(extra))
     except EnvelopeRejected as exc:

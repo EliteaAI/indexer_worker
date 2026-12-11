@@ -1303,6 +1303,33 @@ _NEXT_INPUT_SUGGESTION_PROMPT = (
 )
 
 
+def _invoke_low_tier_bounded(llm, prompt, timeout, label, telemetry_callback=None, on_complete=None):
+    """Run llm.invoke in a thread with a timeout; None on timeout or error."""
+    from contextvars import copy_context
+    result_container = []
+    invocation_context = copy_context()
+
+    def _run():
+        try:
+            config = {"callbacks": [telemetry_callback]} if telemetry_callback else None
+            result_container.append(invocation_context.run(llm.invoke, prompt, config=config))
+        except Exception as exc:  # pylint: disable=W0703
+            log.warning(f"{label} generation failed: {exc}")
+        finally:
+            if on_complete:
+                on_complete()
+
+    thread = threading.Thread(target=_run)
+    thread.start()
+    thread.join(timeout=timeout)
+    if thread.is_alive():
+        log.debug(f"{label}: skipped (generation timed out)")
+        # Still wait it out: a forked task exits on return and would drop the audit span
+        thread.join()
+        return None
+    return result_container[0] if result_container else None
+
+
 def maybe_emit_next_input_suggestion(
     local_event_node,
     client,
@@ -1335,37 +1362,14 @@ def maybe_emit_next_input_suggestion(
             return
 
         prompt = _NEXT_INPUT_SUGGESTION_PROMPT.format(reply=output_text)
-        result_container = []
-        from contextvars import copy_context
-        invocation_context = copy_context()
-
-        def _run():
-            try:
-                def _invoke():
-                    invoke_config = {"callbacks": [telemetry_callback]} if telemetry_callback else None
-                    return llm.invoke(prompt, config=invoke_config) if invoke_config else llm.invoke(prompt)
-
-                result_container.append(invocation_context.run(_invoke))
-            except Exception as exc:  # pylint: disable=W0703
-                log.warning(f"next_input_suggestion generation failed: {exc}")
-            finally:
-                if on_telemetry_complete:
-                    on_telemetry_complete()
-
-        thread = threading.Thread(target=_run)
-        thread.start()
-        thread.join(timeout=cfg.get("timeout_seconds", 15))
-        if thread.is_alive():
-            log.debug("next_input_suggestion: skipped (generation timed out)")
-            # The suggestion is no longer eligible for UI delivery, but this
-            # forked task must outlive the dispatched call so its audit span closes.
-            thread.join()
-            return
-        if not result_container:
-            log.debug("next_input_suggestion: skipped (generation failed, see warning above)")
+        result = _invoke_low_tier_bounded(
+            llm, prompt, cfg.get("timeout_seconds", 15), "next_input_suggestion",
+            telemetry_callback=telemetry_callback, on_complete=on_telemetry_complete,
+        )
+        if result is None:
             return
 
-        suggestions_text = getattr(result_container[0], "content", result_container[0])
+        suggestions_text = getattr(result, "content", result)
         suggestions_text = str(suggestions_text or "").strip()
         if not suggestions_text:
             log.debug("next_input_suggestion: skipped (model returned empty)")
@@ -1398,6 +1402,97 @@ def maybe_emit_next_input_suggestion(
         })
     except Exception as exc:  # pylint: disable=W0703
         log.warning(f"maybe_emit_next_input_suggestion failed: {exc}")
+
+
+_EN_CHAT_RECAP_READY = "chat_recap_ready"
+_RECAP_INPUT_CHARS = 4000
+
+_CHAT_RECAP_PROMPT = (
+    "You maintain a short running recap of a chat so a reader can catch up at a glance. "
+    "Update the previous recap with the exchanges since it was written.\n"
+    "Return ONLY the recap: 2-4 short sentences, plain text, no headings or lists, at most {max_chars} characters.\n"
+    "Write in the same language as the conversation. Keep names, IDs, numbers and code exactly as written.\n"
+    "Cover: the user's goal, key decisions or results so far, and what is still open.\n"
+    "If nothing meaningful changed, return the previous recap unchanged.\n\n"
+    "Previous recap:\n{previous}\n\n"
+    "Earlier messages since the previous recap:\n{since}\n\n"
+    "Latest user message:\n{user}\n\n"
+    "Latest assistant reply:\n{reply}\n\n"
+    "Recap:"
+)
+
+
+def _recent_messages(chat_history, count: int) -> str:
+    """Last `count` history messages as plain lines, each cut to stay within the prompt budget."""
+    lines = []
+    for msg in (chat_history or [])[-count:] if count > 0 else []:
+        if not isinstance(msg, dict):
+            continue
+        content = msg.get("content")
+        if isinstance(content, list):
+            content = " ".join(str(c.get("text", "")) for c in content if isinstance(c, dict))
+        if content:
+            lines.append(f"{msg.get('role', 'user')}: {str(content)[:800]}")
+    return "\n".join(lines) or "(none)"
+
+
+def maybe_emit_chat_recap(
+    local_event_node,
+    client,
+    cfg: Dict[str, Any],
+    user_input,
+    output_text: str,
+    chat_history=None,
+    message_id: Optional[str] = None,
+    telemetry_callback=None,
+) -> None:
+    """Best-effort rolling recap; runs after the response is delivered. Never raises."""
+    try:
+        if not cfg.get("enabled") or not cfg.get("conversation_id") or not (output_text or "").strip():
+            return
+        llm = client.get_low_tier_llm(max_tokens=300)
+        if llm is None:
+            log.debug("chat_recap: skipped (no low-tier model available)")
+            return
+        max_chars = int(cfg.get("max_chars", 600))
+        user_text = user_input if isinstance(user_input, str) else json.dumps(user_input, default=str)
+        prompt = _CHAT_RECAP_PROMPT.format(
+            max_chars=max_chars,
+            previous=(cfg.get("previous_recap") or "(none yet)")[:_RECAP_INPUT_CHARS],
+            # Turns between refreshes (or before the first recap) would otherwise never be seen
+            since=_recent_messages(chat_history, 2 * (int(cfg.get("every_n_turns", 3)) - 1)
+                                   if cfg.get("previous_recap") else 6)[:_RECAP_INPUT_CHARS],
+            user=str(user_text or "")[:_RECAP_INPUT_CHARS],
+            reply=output_text[:_RECAP_INPUT_CHARS],
+        )
+        result = _invoke_low_tier_bounded(
+            llm, prompt, cfg.get("timeout_seconds", 15), "chat_recap", telemetry_callback=telemetry_callback,
+        )
+        if result is None:
+            return
+        text = str(getattr(result, "content", result) or "").strip()
+        if not text:
+            return
+        local_event_node.emit(_EN_CHAT_RECAP_READY, {
+            "project_id": cfg.get("project_id"),
+            "conversation_id": cfg.get("conversation_id"),
+            "recap": text[:max_chars],
+            "max_chars": max_chars,
+            "turn": cfg.get("turn"),
+            "message_id": message_id,
+        })
+        log.info(f"chat_recap: emitted for conversation={cfg.get('conversation_id')} turn={cfg.get('turn')}")
+    except Exception as exc:  # pylint: disable=W0703
+        log.warning(f"maybe_emit_chat_recap failed: {exc}")
+
+
+def run_post_reply_generations(*calls) -> None:
+    """Run best-effort post-reply generations side by side; each is bounded by its own timeout."""
+    threads = [threading.Thread(target=fn, kwargs=kw, daemon=True) for fn, kw in calls]
+    for thread in threads:
+        thread.start()
+    for thread in threads:
+        thread.join()
 
 
 # =============================================================================
