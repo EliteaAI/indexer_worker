@@ -1255,6 +1255,7 @@ def emit_response_events(
         if credential_line or failed_without_answer:
             full_message_metadata['is_error'] = True
             full_message_metadata['error'] = credential_line or tool_error_line
+            elitea_callback.run_failed = credential_line or tool_error_line
 
         msg_event_node = NodeEvent(
             type=EventTypes.full_message,
@@ -1605,6 +1606,11 @@ def build_success_result(
         'output_text': output_text or '',
         **build_execution_evidence(elitea_callback, tokens_in, tokens_out),
     }
+    # The run ended on a failed step with no final answer. The reply still arrives as an answer, so a
+    # caller that only reads this dict (agent evaluation) must not take it for one (#7943).
+    run_failed = getattr(elitea_callback, 'run_failed', None)
+    if run_failed:
+        result['run_failed'] = run_failed
     if return_chat_history:
         result['chat_history'] = chat_history
     if context_info:
