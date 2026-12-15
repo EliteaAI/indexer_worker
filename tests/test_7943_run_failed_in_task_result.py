@@ -91,3 +91,31 @@ def test_a_callback_without_the_attribute_is_tolerated():
     result = build_success_result([], types.SimpleNamespace(), 1, 2, output_text='hello')
 
     assert 'run_failed' not in result
+
+
+def _run_at_step_limit(tool_error, **kwargs):
+    callback = _callback()
+    custom = types.SimpleNamespace(tokens_in=0, tokens_out=0, additional_response_meta={}, modified_files=[],
+                                   index_statuses=[])
+    interface = run_status.FakeInterface()
+    messages = [HumanMessage(content='do it'), AIMessage(content='Stopping: step limit reached.')]
+    run_status.namespace['emit_response_events'](
+        interface, {'messages': messages, 'tool_execution_limit_reached': True}, {'content': 'Stopped.'},
+        'thread', 'message', callback, custom, {'non_interactive': True}, {}, [],
+        types.SimpleNamespace(content='question'), tool_error=tool_error, **kwargs)
+    return interface, build_success_result([], callback, 1, 2, output_text='Stopped.')
+
+
+def test_a_step_limit_run_with_a_tool_error_is_not_reported_as_failed_in_the_task_result():
+    """EL-6809: evaluation scores it as step_limit_hit; the chat message is still marked failed."""
+    interface, result = _run_at_step_limit(run_status.MARKER)
+
+    assert 'run_failed' not in result
+    assert run_status.metadata(interface)['is_error'] is True
+
+
+def test_a_step_limit_run_with_a_rejected_credential_still_fails():
+    rejected = {**run_status.MARKER, 'credential_rejected': {'toolkit': 'github', 'tool': 'create_issue'}}
+    _, result = _run_at_step_limit(rejected, trigger_source='scheduled')
+
+    assert 'credential it uses was rejected' in result['run_failed']

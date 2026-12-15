@@ -1255,7 +1255,10 @@ def emit_response_events(
         if credential_line or failed_without_answer:
             full_message_metadata['is_error'] = True
             full_message_metadata['error'] = credential_line or tool_error_line
-            elitea_callback.run_failed = credential_line or tool_error_line
+            # A step-limit run stays scoreable in evaluation as step_limit_hit, not an error (EL-6809);
+            # a rejected credential still fails it.
+            if credential_line or not response.get('tool_execution_limit_reached'):
+                elitea_callback.run_failed = credential_line or tool_error_line
 
         msg_event_node = NodeEvent(
             type=EventTypes.full_message,
