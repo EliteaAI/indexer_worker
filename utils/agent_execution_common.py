@@ -1028,6 +1028,20 @@ def _content_is_plain_text(content: Any) -> bool:
         for b in content)
 
 
+def _hit_step_limit(response: Dict[str, Any]) -> bool:
+    """True when the run stopped at the graph step limit or at the LLM node's tool-loop cap.
+
+    A plain agent runs its tool loop inside one LLM node, so it stops at the node's cap: the last reply is
+    the SDK's tagged "Maximum tool execution iterations (N) reached" notice and the graph flag is not set.
+    """
+    if response.get('tool_execution_limit_reached'):
+        return True
+    replies = _replies(response)
+    if not replies or not RUN_FAILURE_NOTICE_KEY or not _reply_metadata(replies[-1]).get(RUN_FAILURE_NOTICE_KEY):
+        return False
+    return _kind_and_text(replies[-1])[1].startswith('Maximum tool execution iterations (')
+
+
 def _has_final_answer(response: Dict[str, Any], output: Dict[str, Any]) -> bool:
     """True only when the run ended on a clean reply of the agent that is also the run output.
 
@@ -1257,7 +1271,7 @@ def emit_response_events(
             full_message_metadata['error'] = credential_line or tool_error_line
             # A step-limit run stays scoreable in evaluation as step_limit_hit, not an error (EL-6809);
             # a rejected credential still fails it.
-            if credential_line or not response.get('tool_execution_limit_reached'):
+            if credential_line or not _hit_step_limit(response):
                 elitea_callback.run_failed = credential_line or tool_error_line
 
         msg_event_node = NodeEvent(

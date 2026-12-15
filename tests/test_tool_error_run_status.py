@@ -19,7 +19,7 @@ tree = ast.parse(source.read_text())
 tree.body = [
     n for n in tree.body
     if (isinstance(n, ast.FunctionDef) and n.name in (
-        'tool_error_text', 'emit_response_events', '_plain_name', '_has_final_answer', '_is_user_message',
+        'tool_error_text', 'emit_response_events', '_plain_name', '_has_final_answer', '_hit_step_limit', '_is_user_message',
         '_replies', '_kind_and_text', '_is_unfinished_reply', '_is_model_error_reply', '_reply_metadata',
         '_content_is_plain_text', '_step_label', 'credential_rejected_text', 'owner_absent_trigger',
         'normalize_response_content'))
