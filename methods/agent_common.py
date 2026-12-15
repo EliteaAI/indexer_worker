@@ -895,6 +895,9 @@ class EliteACallback(BaseCallbackHandler):
         self.project_id: int = project_id
         self.chat_project_id: int = chat_project_id
         self.llm_error: Optional[InternalSDKError] = None
+        # The line emit_response_events marks the final message failed with; build_success_result
+        # carries it in the task result, so a caller that reads no socket sees the failure (#7943)
+        self.run_failed: Optional[str] = None
         # If an MCP auth-required tool error is observed in callback flow,
         # capture it so caller can pause execution and avoid emitting normal completion.
         self.mcp_auth_pause_payload: Optional[dict] = None
