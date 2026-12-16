@@ -11,6 +11,7 @@ GRANT_KWARG = "stored_login_grant"
 # Main's worst case: lock wait 5 + provider 10 + rotation save 5 (elitea_core stored_login_refresh); a margin over it
 TIMEOUT_S = 30
 FAILURE_MEMORY_S = 5   # a refused or failed ask is not repeated by every waiting sub-agent
+SUCCESS_MEMORY_S = 300   # shorter than any token life; a long run asks again instead of reusing an expired one
 
 
 def token_fp(token):
@@ -37,22 +38,23 @@ class StoredLoginRefresher:
     def __repr__(self):
         return f"StoredLoginRefresher(task={self._task_name})"
 
-    def __call__(self, configuration_uuid, rejected_token=None):
-        key = (configuration_uuid, token_fp(rejected_token))
+    def __call__(self, configuration_uuid, rejected_token=None, sharepoint_host=None):
+        key = (configuration_uuid, token_fp(rejected_token), sharepoint_host)
         with self._guard:
             lock = self._locks.setdefault(key, threading.Lock())
         with lock:
             answer = self._answers.get(key)
-            if answer is not None and (answer[0] or time.monotonic() - answer[1] < FAILURE_MEMORY_S):
+            if answer is not None and time.monotonic() - answer[1] < (SUCCESS_MEMORY_S if answer[0] else FAILURE_MEMORY_S):
                 return answer[0]
-            token = self._ask(configuration_uuid, rejected_token)
+            token = self._ask(configuration_uuid, rejected_token, sharepoint_host)
             with self._guard:
                 self._answers[key] = (token, time.monotonic())
             return token
 
-    def _ask(self, configuration_uuid, rejected_token):
+    def _ask(self, configuration_uuid, rejected_token, sharepoint_host=None):
+        extra = {"sharepoint_host": sharepoint_host} if sharepoint_host else {}
         try:
-            reply = self._rpc.proxy(TIMEOUT_S).stored_login_access_token(
+            reply = self._rpc.proxy(TIMEOUT_S).stored_login_access_token(**extra,
                 run_id=self._run_id, grant=self._grant, configuration_uuid=configuration_uuid,
                 rejected_token_fp=token_fp(rejected_token),
                 caller={"kind": "indexer_worker", "task_name": self._task_name, "run_id": self._run_id})

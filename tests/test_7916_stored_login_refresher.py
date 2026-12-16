@@ -201,3 +201,14 @@ def test_the_worker_waits_longer_than_main_can_take():
     """Review finding: a worker giving up first keeps the 401 although Main rotated the login successfully.
     Main's worst case = lock wait (5) + provider call (10) + rotation save RPC (5)."""
     assert slr.TIMEOUT_S >= 5 + 10 + 5 + 5
+
+
+def test_a_sharepoint_host_token_is_asked_for_and_kept_apart_from_the_graph_token():
+    # #7918: SharePoint site navigation needs a SharePoint REST token of the site's host
+    kwargs = {slr.GRANT_KWARG: "grant-secret", PREDICT_RUN_ID_KWARGS_KEY: "run-1"}
+    bus = Bus({"ok": True, "access_token": "fresh"})
+    client = attached(kwargs, bus)
+    client.stored_login_refresher("uuid-s", None)
+    client.stored_login_refresher("uuid-s", None, sharepoint_host="contoso.sharepoint.com")
+    assert "sharepoint_host" not in bus.calls[0][1]
+    assert bus.calls[1][1]["sharepoint_host"] == "contoso.sharepoint.com"
