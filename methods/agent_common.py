@@ -50,6 +50,10 @@ from pydantic import BaseModel
 from pylon.core.tools import log  # pylint: disable=E0611,E0401
 
 
+BUILDER_PROPOSE_TOOL = "post_elitea_core_builder_propose"
+BUILDER_APPLY_TOOL = "post_elitea_core_builder_apply"
+
+
 def tool_end_error(output) -> Optional[str]:
     """Why a tool call that ended normally actually failed, or None (#6809).
 
@@ -66,6 +70,17 @@ def tool_end_error(output) -> Optional[str]:
         if outcome.status == ToolResultStatus.ERROR:
             return outcome.message or "Tool call failed"
     return None
+
+
+def parse_builder_result(tool_name, output) -> dict:
+    """What an Elitea Builder propose or apply call returned; empty for any other tool or an unreadable answer."""
+    if not str(tool_name or "").endswith((BUILDER_PROPOSE_TOOL, BUILDER_APPLY_TOOL)):
+        return {}
+    try:
+        result = json.loads(output) if isinstance(output, str) else output
+    except (ValueError, RecursionError):
+        return {}
+    return result if isinstance(result, dict) else {}
 
 
 def indent_for_trace(value):
@@ -907,6 +922,7 @@ class EliteACallback(BaseCallbackHandler):
         self.mcp_alias_meta_map: Dict[str, Any] = {}
         self.mcp_alias_url_map: Dict[str, str] = {}
         self.created_entities: list = []  # Entities created via MCP tools during this run
+        self.agent_name_by_changeset: Dict[str, str] = {}
         self.toolkit_metadata: dict = toolkit_metadata or {}
         # Extract and cache toolkit_name and toolkit_type from toolkit_metadata for injection
         self.cached_toolkit_name = None
@@ -1194,6 +1210,11 @@ class EliteACallback(BaseCallbackHandler):
                 if registered.get("icon_meta"):
                     tool_metadata["icon_meta"] = registered["icon_meta"]
 
+        if str(tool_name or "").endswith(BUILDER_APPLY_TOOL):
+            ran_agent = self.agent_name_by_changeset.get((kwargs.get("inputs") or {}).get("changeset_id"))
+            if ran_agent:
+                tool_metadata = {**tool_metadata, "ran_agent": ran_agent}
+
         # Extract icon_meta from tool_metadata (kwargs['metadata']) and add directly to tool_meta
         # This is where LangGraph passes execution context metadata including icon_meta
         if "icon_meta" in tool_metadata:
@@ -1374,6 +1395,14 @@ class EliteACallback(BaseCallbackHandler):
         if hitl_deferred:
             tool_call.metadata = {**(tool_call.metadata or {}), "hitl_deferred": True}
 
+        _tool_name_for_entity = kwargs.get("name") or tool_call.tool_name
+        builder_result = parse_builder_result(_tool_name_for_entity, raw_output)
+        ran_agent = (builder_result.get("run") or {}).get("name")
+        if ran_agent and _tool_name_for_entity.endswith(BUILDER_PROPOSE_TOOL):
+            self.agent_name_by_changeset[builder_result.get("changeset_id")] = ran_agent
+        elif ran_agent:
+            tool_call.metadata = {**(tool_call.metadata or {}), "ran_agent": ran_agent}
+
         # Include agent_type field (will be None if not applicable)
         include_fields = {
             "tool_name",
@@ -1396,9 +1425,6 @@ class EliteACallback(BaseCallbackHandler):
                 content=tool_output,
             )
 
-        _tool_name_for_entity = kwargs.get("name") or (
-            self.tool_calls[tool_run_id].tool_name if tool_run_id in self.tool_calls else None
-        )
         _ENTITY_TOOL_NAMES = frozenset({
             "post_elitea_core_applications",
             "post_elitea_core_versions",
@@ -1407,22 +1433,15 @@ class EliteACallback(BaseCallbackHandler):
             "post_elitea_core_tools",
             "put_project_context_project-context",
         })
-        if str(_tool_name_for_entity or "").endswith(("post_elitea_core_builder_apply",
-                                                      "post_elitea_core_builder_propose")):
-            # Elitea Builder (#7383): the platform returns the chip of what it applied
-            try:
-                _resp = json.loads(tool_output) if isinstance(tool_output, str) else tool_output
-                _chip = (_resp or {}).get("chip") if isinstance(_resp, dict) else None
-                if _resp.get("status") == "applied" and _chip and _chip.get("id"):
-                    _entity_payload = {
-                        "entity_type": _chip.get("type"),
-                        "entity_id": _chip.get("id"),
-                        "version_id": _chip.get("version_id"),
-                        "entity_name": _chip.get("name") or "",
-                    }
-                    self._record_created_entity(_entity_payload)
-            except Exception as _exc:
-                log.debug("[ENTITY_CREATED] Could not parse Builder chip: %s", _exc)
+        # Elitea Builder (#7383): the platform returns the chip of what it applied
+        _chip = builder_result.get("chip")
+        if builder_result.get("status") == "applied" and _chip and _chip.get("id"):
+            self._record_created_entity({
+                "entity_type": _chip.get("type"),
+                "entity_id": _chip.get("id"),
+                "version_id": _chip.get("version_id"),
+                "entity_name": _chip.get("name") or "",
+            })
         elif _tool_name_for_entity in _ENTITY_TOOL_NAMES:
             try:
                 _resp = json.loads(tool_output) if isinstance(tool_output, str) else tool_output
