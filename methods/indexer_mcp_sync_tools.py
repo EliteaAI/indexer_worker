@@ -56,6 +56,16 @@ def safe_json_dumps(data: Any, indent: int = 2) -> str:
         return str(data)
 
 
+def _login_attempts(token_data: Optional[Dict[str, Any]]) -> list:
+    """The (token, session id) pairs to try in order: the browser's login, then the saved one if it was rejected."""
+    token_data = token_data or {}
+    attempts = [(token_data.get('access_token'), token_data.get('session_id'))]
+    saved_token = token_data.get('fallback_access_token')
+    if saved_token:
+        attempts.append((saved_token, None))
+    return attempts
+
+
 def _sync_tools_failed(  # pylint: disable=R0913
     e, describe_error, connection_headers, normalized_url, stream_id, message_id, local_event_node,
 ):
@@ -166,8 +176,7 @@ class Method:
 
             connection_headers = dict(headers or {})
             configured_auth = has_configured_authorization(connection_headers)
-            access_token = None
-            session_id = None
+            token_data = None
 
             if mcp_tokens and not configured_auth:
                 server_key = canonical_resource(normalized_url)
@@ -186,32 +195,35 @@ class Method:
                     if token_data:
                         log.debug(f"Found token using exact URL match: {url}")
 
-                if token_data:
-                    access_token = token_data.get('access_token')
-                    session_id = token_data.get('session_id')
-                    if session_id:
-                        log.debug(f"Using session_id for MCP server: {server_key}")
-                else:
+                if not token_data:
                     log.warning(f"No token found for server_key: {server_key} or url: {url}")
             elif mcp_tokens:
                 log.info(f"Configured Authorization header present for {normalized_url}; skipping OAuth token lookup")
 
-            connection_headers, oauth_token_injected = merge_oauth_authorization(connection_headers, access_token)
-            if oauth_token_injected:
-                log.debug(f"Added OAuth token for MCP server: {normalized_url}")
-            else:
-                connection_headers = drop_unusable_authorization(connection_headers)
+            configured_headers = connection_headers
+            login_attempts = _login_attempts(token_data)
+            for attempt, (access_token, session_id) in enumerate(login_attempts, start=1):
+                connection_headers, oauth_token_injected = merge_oauth_authorization(configured_headers, access_token)
+                if oauth_token_injected:
+                    log.debug(f"Added OAuth token for MCP server: {normalized_url}")
+                else:
+                    connection_headers = drop_unusable_authorization(connection_headers)
 
-            # Discover tools from the MCP server
-            log.debug(f"Discovering tools from MCP server: {normalized_url} (ssl_verify={ssl_verify})")
-            tools_list = discover_mcp_tools(
-                url=normalized_url,
-                headers=connection_headers,
-                timeout=timeout,
-                session_id=session_id,
-                ssl_verify=ssl_verify,
-                configured_auth=has_authorization_on_the_wire(connection_headers, oauth_token_injected),
-            )
+                log.debug(f"Discovering tools from MCP server: {normalized_url} (ssl_verify={ssl_verify})")
+                try:
+                    tools_list = discover_mcp_tools(
+                        url=normalized_url,
+                        headers=connection_headers,
+                        timeout=timeout,
+                        session_id=session_id,
+                        ssl_verify=ssl_verify,
+                        configured_auth=has_authorization_on_the_wire(connection_headers, oauth_token_injected),
+                    )
+                    break
+                except Exception as rejected:  # pylint: disable=W0718
+                    if attempt == len(login_attempts) or not is_mcp_authorization_required_error(rejected):
+                        raise
+                    log.info(f"Browser token rejected by {normalized_url}; trying the saved login")
             # Load Tools is the explicit refresh: no user's next run may serve the list it replaced
             cache_retired = invalidate_server_discovery(normalized_url)
 

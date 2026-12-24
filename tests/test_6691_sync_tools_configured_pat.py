@@ -359,3 +359,50 @@ def test_an_sdk_import_failure_becomes_a_sync_error_not_a_crash(sync_tools, boun
     assert result["success"] is False
     assert result["error"].startswith("Failed to sync MCP tools: ")
     assert "mcp_tools_discovery" in result["error"]
+
+
+BOTH_LOGINS = {URL: {"access_token": "browser", "session_id": "browser-session", "fallback_access_token": "saved"}}
+
+
+def _answer_only_to(boundary, accepted):
+    boundary.merge_oauth_authorization.side_effect = lambda headers, token: (
+        {**headers, "Authorization": f"Bearer {token}"}, True)
+
+    def _discover(**kwargs):
+        if kwargs["headers"].get("Authorization") != f"Bearer {accepted}":
+            raise McpAuthorizationRequired("login first")
+        return [{"name": "echo"}]
+
+    boundary.discover_mcp_tools.side_effect = _discover
+
+
+def test_a_rejected_browser_token_is_followed_by_the_saved_login_without_its_session(sync_tools, boundary):
+    _answer_only_to(boundary, "saved")
+
+    result = _call(sync_tools, headers={"X-Trace": "1"}, mcp_tokens=BOTH_LOGINS)
+
+    assert result["success"] is True
+    first, second = [c.kwargs for c in boundary.discover_mcp_tools.call_args_list]
+    assert (first["headers"]["Authorization"], first["session_id"]) == ("Bearer browser", "browser-session")
+    assert (second["headers"], second["session_id"]) == ({"X-Trace": "1", "Authorization": "Bearer saved"}, None)
+
+
+def test_a_working_browser_token_leaves_the_saved_login_unused(sync_tools, boundary):
+    _answer_only_to(boundary, "browser")
+
+    assert _call(sync_tools, mcp_tokens=BOTH_LOGINS)["success"] is True
+    boundary.discover_mcp_tools.assert_called_once()
+
+
+def test_when_both_logins_are_rejected_the_user_is_asked_to_sign_in(sync_tools, boundary):
+    _answer_only_to(boundary, "neither")
+
+    assert _call(sync_tools, mcp_tokens=BOTH_LOGINS)["requires_authorization"] is True
+    assert boundary.discover_mcp_tools.call_count == 2
+
+
+def test_a_server_failure_is_not_retried_with_the_saved_login(sync_tools, boundary):
+    boundary.discover_mcp_tools.side_effect = ConnectionError("server down")
+
+    assert _call(sync_tools, mcp_tokens=BOTH_LOGINS)["success"] is False
+    boundary.discover_mcp_tools.assert_called_once()
