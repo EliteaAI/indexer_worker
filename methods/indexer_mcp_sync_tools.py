@@ -26,7 +26,9 @@ from pylon.core.tools import web
 from tools import worker_core
 
 from ..utils.envelope_guard import enforce_envelope, rejection_result
-from ..utils.funcs import normalize_mcp_auth_metadata_urls, normalize_mcp_server_url, backfill_mcp_auth_metadata
+from ..utils.funcs import (
+    backfill_mcp_auth_metadata, normalize_mcp_auth_metadata_urls, normalize_mcp_server_url, without_mcp_secrets,
+)
 from ..utils.task_envelope import EnvelopeRejected
 from ..utils.node_interface import NodeEventInterface, EventTypes, NodeEvent
 
@@ -69,10 +71,10 @@ def _login_attempts(token_data: Optional[Dict[str, Any]]) -> list:
 def _sync_tools_failed(  # pylint: disable=R0913
     e, describe_error, connection_headers, normalized_url, stream_id, message_id, local_event_node,
 ):
-    user_error_message = describe_error(e, connection_headers)
+    user_error_message = without_mcp_secrets(describe_error(e, connection_headers), connection_headers)
     error_msg = f"Failed to sync MCP tools: {user_error_message}"
 
-    log.error(f"{error_msg}\n{traceback.format_exc()}")
+    log.error(f"{error_msg}\n{without_mcp_secrets(traceback.format_exc(), connection_headers)}")
     
     error_event = NodeEvent(
         type=EventTypes.agent_exception,
@@ -107,6 +109,7 @@ class Method:
         mcp_tokens: Optional[Dict[str, Any]] = None,
         user_id: Optional[int] = None,
         ssl_verify: bool = True,
+        internal_hosts: Optional[List[str]] = None,
         **kwargs
     ) -> Dict[str, Any]:
         """
@@ -125,6 +128,7 @@ class Method:
             timeout: Request timeout in seconds
             mcp_tokens: MCP OAuth tokens (keyed by server URL)
             user_id: User ID for monitoring
+            internal_hosts: When given, only public addresses are connected to, plus these hosts
             
         Returns:
             Dictionary with tools list or authorization requirement
@@ -136,7 +140,8 @@ class Method:
         import tasknode_task  # pylint: disable=E0401,C0415
         #
         normalized_url = normalize_mcp_server_url(url)
-        log.debug(f"MCP sync tools task started: url={normalized_url}, project_id={project_id}")
+        logged_url = without_mcp_secrets(normalized_url)
+        log.debug(f"MCP sync tools task started: url={logged_url}, project_id={project_id}")
 
         # Set up event node for socket communication
         if tasknode_task.multiprocessing_context == "fork":
@@ -183,8 +188,7 @@ class Method:
                 original_server_key = canonical_resource(url)
                 # can be None or type for pre-built mcp, e.g. "mcp_github"
                 toolkit_type = kwargs.get('toolkit_type')
-                log.debug(f"Looking for token with server_key: {server_key} or toolkit_type: {toolkit_type}")
-                log.debug(f"Available mcp_tokens keys: {list(mcp_tokens.keys())}")
+                log.debug(f"Looking for token with server_key: {logged_url} or toolkit_type: {toolkit_type}")
 
                 token_data = mcp_tokens.get(server_key) if not toolkit_type else mcp_tokens.get(toolkit_type)
                 if not token_data and original_server_key != server_key:
@@ -193,23 +197,23 @@ class Method:
                 if not token_data:
                     token_data = mcp_tokens.get(url)
                     if token_data:
-                        log.debug(f"Found token using exact URL match: {url}")
+                        log.debug(f"Found token using exact URL match: {logged_url}")
 
                 if not token_data:
-                    log.warning(f"No token found for server_key: {server_key} or url: {url}")
+                    log.warning(f"No token found for {logged_url}")
             elif mcp_tokens:
-                log.info(f"Configured Authorization header present for {normalized_url}; skipping OAuth token lookup")
+                log.info(f"Configured Authorization header present for {logged_url}; skipping OAuth token lookup")
 
             configured_headers = connection_headers
             login_attempts = _login_attempts(token_data)
             for attempt, (access_token, session_id) in enumerate(login_attempts, start=1):
                 connection_headers, oauth_token_injected = merge_oauth_authorization(configured_headers, access_token)
                 if oauth_token_injected:
-                    log.debug(f"Added OAuth token for MCP server: {normalized_url}")
+                    log.debug(f"Added OAuth token for MCP server: {logged_url}")
                 else:
                     connection_headers = drop_unusable_authorization(connection_headers)
 
-                log.debug(f"Discovering tools from MCP server: {normalized_url} (ssl_verify={ssl_verify})")
+                log.debug(f"Discovering tools from MCP server: {logged_url} (ssl_verify={ssl_verify})")
                 try:
                     tools_list = discover_mcp_tools(
                         url=normalized_url,
@@ -218,16 +222,18 @@ class Method:
                         session_id=session_id,
                         ssl_verify=ssl_verify,
                         configured_auth=has_authorization_on_the_wire(connection_headers, oauth_token_injected),
+                        # an SDK without the check refuses the argument, so nothing is contacted unchecked
+                        **({} if internal_hosts is None else {'internal_hosts': internal_hosts}),
                     )
                     break
                 except Exception as rejected:  # pylint: disable=W0718
                     if attempt == len(login_attempts) or not is_mcp_authorization_required_error(rejected):
                         raise
-                    log.info(f"Browser token rejected by {normalized_url}; trying the saved login")
+                    log.info(f"Browser token rejected by {logged_url}; trying the saved login")
             # Load Tools is the explicit refresh: no user's next run may serve the list it replaced
             cache_retired = invalidate_server_discovery(normalized_url)
 
-            log.debug(f"Successfully discovered {len(tools_list)} tools from {normalized_url}")
+            log.debug(f"Successfully discovered {len(tools_list)} tools from {logged_url}")
             
             # Build success response
             result = {
@@ -245,7 +251,7 @@ class Method:
                 'server_url': normalized_url,
             }
             if not cache_retired:
-                log.warning(f"Tools fetched from {normalized_url} but cached tool lists could not be retired")
+                log.warning(f"Tools fetched from {logged_url} but cached tool lists could not be retired")
                 result['warning'] = CACHE_NOT_RETIRED_WARNING
                 response_metadata['warning'] = CACHE_NOT_RETIRED_WARNING
             
@@ -267,7 +273,7 @@ class Method:
                 return _sync_tools_failed(
                     e, describe_error, connection_headers, normalized_url, stream_id, message_id, local_event_node,
                 )
-            log.info(f"MCP authorization required for server: {url}")
+            log.info(f"MCP authorization required for server: {logged_url}")
 
             # Get OAuth metadata from the exception
             response_metadata = normalize_mcp_auth_metadata_urls(e.to_dict()) or {}

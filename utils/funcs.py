@@ -610,6 +610,19 @@ def normalize_mcp_server_url(url: Optional[str]) -> Optional[str]:
     return normalized
 
 
+_URL_QUERY = re.compile(r"(https?://[^\s?#'\"<>]+)[?#][^\s'\"<>)]*")
+_URL_USER = re.compile(r"(https?://)[^\s/@'\"<>]+@")
+
+
+def without_mcp_secrets(text: str, headers: Optional[Dict[str, Any]] = None) -> str:
+    """`text` without the header values it repeats and without what may carry a token in a URL (query, user)."""
+    for value in (headers or {}).values():
+        for secret in (str(value).strip(), *str(value).split()[-1:]):
+            if len(secret) >= 8:   # a shorter value would cut ordinary words
+                text = text.replace(secret, "***")
+    return _URL_USER.sub(r"\1", _URL_QUERY.sub(r"\1", text))
+
+
 def normalize_mcp_auth_metadata_urls(auth_metadata: Optional[Dict[str, Any]]) -> Optional[Dict[str, Any]]:
     """Normalize MCP auth metadata URL fields for consistent login behavior."""
     if not isinstance(auth_metadata, dict):

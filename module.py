@@ -511,6 +511,11 @@ class Module(module.ModuleModel):  # pylint: disable=R0902
             self.agent_task_node.register_task(
                 self.indexer_mcp_sync_tools, "indexer_mcp_sync_tools"
             )
+            # The same method under a second name: Main uses it for calls whose address must be checked (#8104), and
+            # a worker that cannot check it does not have the name
+            self.agent_task_node.register_task(
+                self.indexer_mcp_sync_tools, "indexer_mcp_load_toolkit_tools"
+            )
             if self.governed_task_node is not None:
                 from .utils.governed_ops import GOVERNED_CHECK_CONNECTION_TASK  # pylint: disable=C0415
                 self.governed_task_node.register_task(
@@ -757,6 +762,9 @@ class Module(module.ModuleModel):  # pylint: disable=R0902
             )
             self.agent_task_node.unregister_task(
                 self.indexer_mcp_sync_tools, "indexer_mcp_sync_tools"
+            )
+            self.agent_task_node.unregister_task(
+                self.indexer_mcp_sync_tools, "indexer_mcp_load_toolkit_tools"
             )
             worker_core.task_node_light.unregister_task(
                 self.indexer_configuration_validator, "indexer_configuration_validator"
