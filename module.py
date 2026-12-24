@@ -679,6 +679,9 @@ class Module(module.ModuleModel):  # pylint: disable=R0902
     def ready(self):
         """Plugins are initialized: the tracing plugin can take the span value redactor (#6886)."""
         self._register_tracing_redactor()
+        # Here, not in init: the tracing plugin replaces the log formatter in its init
+        from .utils.run_log_context import install_run_log_fields  # pylint: disable=C0415
+        install_run_log_fields()
 
     def _register_tracing_redactor(self):
         try:
