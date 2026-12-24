@@ -17,6 +17,7 @@
 
 """Method for Syncing/Fetching Tools from Remote MCP Server"""
 import json
+import logging
 import traceback
 from typing import Optional, Dict, Any, List
 
@@ -147,6 +148,9 @@ class Method:
         if tasknode_task.multiprocessing_context == "fork":
             local_event_node = worker_core.event_node.clone()
             local_event_node.start()
+            if internal_hosts is not None:   # these print whole URLs and headers; this process runs one task only
+                for name in ('httpx', 'httpcore', 'mcp'):
+                    logging.getLogger(name).setLevel(logging.WARNING)
         else:
             local_event_node = worker_core.event_node
         

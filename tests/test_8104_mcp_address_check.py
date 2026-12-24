@@ -1,12 +1,12 @@
 """#8104: Main can limit the connection to public addresses, and no secret of the connection is logged or returned."""
 import ast
+import logging
+import sys
 from pathlib import Path
 
 from test_6691_sync_tools_configured_pat import (  # pylint: disable=W0611
     PKG_NAME, URL, _call, boundary, sync_tools,
 )
-
-import sys
 
 MODULE = Path(__file__).resolve().parents[1] / "module.py"
 
@@ -44,6 +44,17 @@ def test_a_failure_shows_no_header_token_or_url_secret(sync_tools, boundary):
         assert secret not in result["error"]
         assert secret not in logged
     assert "https://mcp.example.test/mcp" in result["error"]
+
+
+def test_the_http_libraries_do_not_log_urls_in_the_tasks_own_process(sync_tools, monkeypatch):
+    levels = {name: logging.getLogger(name).level for name in ("httpx", "httpcore", "mcp")}
+    monkeypatch.setattr(sys.modules["tasknode_task"], "multiprocessing_context", "fork")
+    try:
+        _call(sync_tools, internal_hosts=[])
+        assert {logging.getLogger(name).level for name in levels} == {logging.WARNING}
+    finally:
+        for name, level in levels.items():
+            logging.getLogger(name).setLevel(level)
 
 
 def test_both_task_names_are_registered_and_removed():
