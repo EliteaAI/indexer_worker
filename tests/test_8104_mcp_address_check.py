@@ -46,11 +46,22 @@ def test_a_failure_shows_no_header_token_or_url_secret(sync_tools, boundary):
     assert "https://mcp.example.test/mcp" in result["error"]
 
 
+def test_short_header_values_are_masked_as_whole_words(sync_tools, boundary):
+    boundary.merge_oauth_authorization.return_value = ({"X-Api-Key": "k3y-99", "X-Mode": "on"}, False)
+    boundary.discover_mcp_tools.side_effect = ValueError("bad key 'k3y-99' on connection")
+    assert _call(sync_tools)["error"].endswith("bad key '***' *** connection")
+
+
+def test_a_missing_url_is_an_error_result(sync_tools, boundary):
+    boundary.discover_mcp_tools.side_effect = ValueError("no url")
+    assert _call(sync_tools, url=None)["success"] is False
+
+
 def test_the_http_libraries_do_not_log_urls_in_the_tasks_own_process(sync_tools, monkeypatch):
     levels = {name: logging.getLogger(name).level for name in ("httpx", "httpcore", "mcp")}
     monkeypatch.setattr(sys.modules["tasknode_task"], "multiprocessing_context", "fork")
     try:
-        _call(sync_tools, internal_hosts=[])
+        _call(sync_tools)   # the Load Tools button
         assert {logging.getLogger(name).level for name in levels} == {logging.WARNING}
     finally:
         for name, level in levels.items():

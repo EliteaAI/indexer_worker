@@ -614,12 +614,15 @@ _URL_QUERY = re.compile(r"(https?://[^\s?#'\"<>]+)[?#][^\s'\"<>)]*")
 _URL_USER = re.compile(r"(https?://)[^\s/@'\"<>]+@")
 
 
-def without_mcp_secrets(text: str, headers: Optional[Dict[str, Any]] = None) -> str:
+def without_mcp_secrets(text: Optional[str], headers: Optional[Dict[str, Any]] = None) -> str:
     """`text` without the header values it repeats and without what may carry a token in a URL (query, user)."""
+    text = text or ""
     for value in (headers or {}).values():
         for secret in (str(value).strip(), *str(value).split()[-1:]):
-            if len(secret) >= 8:   # a shorter value would cut ordinary words
+            if len(secret) >= 8:
                 text = text.replace(secret, "***")
+            elif secret:   # only as a whole word: a short value may be a part of ordinary words
+                text = re.sub(rf"(?<!\w){re.escape(secret)}(?!\w)", "***", text)
     return _URL_USER.sub(r"\1", _URL_QUERY.sub(r"\1", text))
 
 
