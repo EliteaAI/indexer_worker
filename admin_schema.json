@@ -213,6 +213,10 @@
             "stateful": {
               "type": "boolean"
             },
+            "refresh_supported": {
+              "type": "boolean",
+              "description": "Whether the server's OAuth sign-in returns a refresh token (default true). Set false when it does not: the toolkit then offers the browser sign-in only, which works in chats but not in schedules or webhooks."
+            },
             "config_schema": {
               "type": "object"
             },

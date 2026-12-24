@@ -406,3 +406,27 @@ def test_a_server_failure_is_not_retried_with_the_saved_login(sync_tools, bounda
 
     assert _call(sync_tools, mcp_tokens=BOTH_LOGINS)["success"] is False
     boundary.discover_mcp_tools.assert_called_once()
+
+
+@pytest.mark.parametrize("by_type", [None, {"access_token": None, "refresh_token": "x"}], ids=["none", "expired"])
+def test_a_preconfigured_server_uses_the_saved_login_kept_by_url(sync_tools, boundary, by_type):
+    _answer_only_to(boundary, "saved")
+    tokens = {URL: {"access_token": "saved"}, **({"mcp_github": by_type} if by_type else {})}
+
+    assert _call(sync_tools, toolkit_type="mcp_github", mcp_tokens=tokens)["success"] is True
+
+
+@pytest.mark.parametrize("server, provided", [
+    ({"client_id": "app", "client_secret": "s3cret", "scope": "repo"},
+     {"mcp_client_id": "app", "has_mcp_client_secret": True, "scopes": "repo"}),
+    ({"url": URL}, None),
+], ids=["admin app", "no admin app"])
+def test_the_sign_in_window_learns_about_the_admin_app_but_not_its_secret(
+        sync_tools, boundary, monkeypatch, server, provided):
+    monkeypatch.setattr(sync_tools, "get_mcp_server_settings", lambda name: server)
+    boundary.discover_mcp_tools.side_effect = McpAuthorizationRequired("login first")
+
+    result = _call(sync_tools, toolkit_type="mcp_github")
+
+    assert result["response_metadata"].get("provided_settings") == provided
+    assert "s3cret" not in str(result)
