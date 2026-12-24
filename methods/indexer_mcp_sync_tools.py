@@ -26,7 +26,9 @@ from pylon.core.tools import web
 from tools import worker_core
 
 from ..utils.envelope_guard import enforce_envelope, rejection_result
-from ..utils.funcs import normalize_mcp_auth_metadata_urls, normalize_mcp_server_url, backfill_mcp_auth_metadata
+from ..utils.funcs import (
+    backfill_mcp_auth_metadata, get_mcp_server_settings, normalize_mcp_auth_metadata_urls, normalize_mcp_server_url,
+)
 from ..utils.task_envelope import EnvelopeRejected
 from ..utils.node_interface import NodeEventInterface, EventTypes, NodeEvent
 
@@ -64,6 +66,16 @@ def _login_attempts(token_data: Optional[Dict[str, Any]]) -> list:
     if saved_token:
         attempts.append((saved_token, None))
     return attempts
+
+
+def _admin_oauth_client(toolkit_type: Optional[str]) -> Dict[str, Any]:
+    """What the sign-in window needs to know about the OAuth app of a pre-configured server; never its secret."""
+    server = (get_mcp_server_settings(toolkit_type) or {}) if toolkit_type else {}
+    if not server.get('client_id'):
+        return {}
+    scopes = server.get('scopes') or server.get('scope')
+    return {'mcp_client_id': server['client_id'], 'has_mcp_client_secret': bool(server.get('client_secret')),
+            **({'scopes': scopes} if scopes else {})}
 
 
 def _sync_tools_failed(  # pylint: disable=R0913
@@ -186,7 +198,10 @@ class Method:
                 log.debug(f"Looking for token with server_key: {server_key} or toolkit_type: {toolkit_type}")
                 log.debug(f"Available mcp_tokens keys: {list(mcp_tokens.keys())}")
 
-                token_data = mcp_tokens.get(server_key) if not toolkit_type else mcp_tokens.get(toolkit_type)
+                token_data = mcp_tokens.get(toolkit_type) if toolkit_type else None
+                if not token_data or (isinstance(token_data, dict) and not token_data.get('access_token')):
+                    # An expired browser login leaves an entry without a token; a saved login is kept by URL
+                    token_data = mcp_tokens.get(server_key) or token_data
                 if not token_data and original_server_key != server_key:
                     token_data = mcp_tokens.get(original_server_key)
                 # Try exact URL match if canonical didn't work
@@ -272,6 +287,9 @@ class Method:
             # Get OAuth metadata from the exception
             response_metadata = normalize_mcp_auth_metadata_urls(e.to_dict()) or {}
             backfill_mcp_auth_metadata(response_metadata, kwargs)
+            admin_client = _admin_oauth_client(kwargs.get('toolkit_type'))
+            if admin_client:
+                response_metadata.setdefault('provided_settings', admin_client)
             response_metadata['chat_project_id'] = tasknode_task.meta.get('chat_project_id')
             
             # Emit the mcp_authorization_required event
