@@ -1,4 +1,4 @@
-"""#7191: every line a run logs carries its run id and conversation id; a line outside a run shows ``run_id=-``.
+"""#7191: every line a run logs carries its run, task and conversation ids; a line outside a run shows ``run_id=-``.
 
 A run has its own forked process, so its context is process-wide there and reaches pools that do not copy context. In
 a threaded pool only the ContextVar is used, so two runs never see each other's ids.
@@ -58,7 +58,8 @@ def root(monkeypatch):
 @pytest.fixture
 def pool_mode(monkeypatch):
     def use(mode):
-        monkeypatch.setitem(sys.modules, "tasknode_task", types.SimpleNamespace(multiprocessing_context=mode))
+        task = types.SimpleNamespace(id="task-1", multiprocessing_context=mode)
+        monkeypatch.setitem(sys.modules, "tasknode_task", task)
     return use
 
 
@@ -73,7 +74,7 @@ def test_a_line_outside_a_run_shows_a_dash(root):
     rlc.install_run_log_fields()
     logging.info("idle")
 
-    assert root[1]()[0].endswith(" - root - [run_id=- conversation_id=-] idle")
+    assert root[1]()[0].endswith(" - root - [run_id=- task_id=- conversation_id=-] idle")
 
 
 @pytest.mark.parametrize("mode", ["fork", "threading"])
@@ -86,8 +87,8 @@ def test_every_line_of_a_run_carries_its_ids_until_it_ends(root, pool_mode, mode
     logging.info("after")
 
     during, after = root[1]()
-    assert "elitea_sdk.toolkits - [run_id=run-1 conversation_id=conversation-1] loading" in during
-    assert "[run_id=- conversation_id=-] after" in after
+    assert "elitea_sdk.toolkits - [run_id=run-1 task_id=task-1 conversation_id=conversation-1] loading" in during
+    assert "[run_id=- task_id=- conversation_id=-] after" in after
 
 
 @pytest.mark.parametrize("mode", ["fork", "threading"])
@@ -102,7 +103,7 @@ def test_a_failed_run_leaves_no_id_behind(root, pool_mode, mode):
         handler_of(fail)(None, **{RUN_KEY: "run-1"})
     logging.info("after")
 
-    assert "[run_id=- conversation_id=-] after" in root[1]()[0]
+    assert "[run_id=- task_id=- conversation_id=-] after" in root[1]()[0]
 
 
 def test_the_stream_id_stands_in_for_a_missing_conversation_id(root, pool_mode):
@@ -135,7 +136,7 @@ def test_a_plain_thread_pool_of_a_forked_run_logs_the_run_id(root, pool_mode):
 
     handler_of(body)(None, **{RUN_KEY: "run-1"})
 
-    assert "[run_id=run-1 conversation_id=-] parallel tool" in root[1]()[0]
+    assert "[run_id=run-1 task_id=task-1 conversation_id=-] parallel tool" in root[1]()[0]
 
 
 def test_two_threaded_runs_never_mix_their_ids(root, pool_mode):
@@ -169,7 +170,7 @@ def test_a_threaded_run_never_lends_its_id_to_another_thread(root, pool_mode):
 
     handler_of(body)(None, **{RUN_KEY: "run-1"})
 
-    assert "[run_id=- conversation_id=-] someone else" in root[1]()[0]
+    assert "[run_id=- task_id=- conversation_id=-] someone else" in root[1]()[0]
 
 
 def test_secret_masking_still_works_also_for_a_secret_added_later(root):
@@ -179,7 +180,7 @@ def test_secret_masking_still_works_also_for_a_secret_added_later(root):
     formatter.secrets.add("s3cret")
     logging.info("key s3cret")
 
-    assert root[1]()[0].endswith("[run_id=- conversation_id=-] key ***")
+    assert root[1]()[0].endswith("[run_id=- task_id=- conversation_id=-] key ***")
 
 
 def test_the_tracing_fields_are_kept(root):
@@ -187,7 +188,7 @@ def test_the_tracing_fields_are_kept(root):
     rlc.install_run_log_fields()
     logging.info("traced", extra={"trace_id": "t-1"})
 
-    assert root[1]()[0] == "[INFO] [trace_id=t-1] [run_id=- conversation_id=-] traced"
+    assert root[1]()[0] == "[INFO] [trace_id=t-1] [run_id=- task_id=- conversation_id=-] traced"
 
 
 def test_installing_twice_adds_the_fields_once(root):

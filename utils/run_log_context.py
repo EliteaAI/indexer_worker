@@ -1,4 +1,4 @@
-"""Run id and conversation id on every log line of a run (#7191). In-memory only: no network, DB or RPC."""
+"""Run id, task id and conversation id on every log line of a run (#7191). In-memory only: no network, DB or RPC."""
 
 import contextvars
 import copy
@@ -9,9 +9,9 @@ import re
 # Literal, as in run_progress.py (== elitea_sdk.runtime.utils.utils.PREDICT_RUN_ID_KWARGS_KEY)
 RUN_ID_KWARGS_KEY = "_elitea_predict_run_id"
 MAX_ID_LENGTH = 128
-NO_IDS = ("-", "-")
+NO_IDS = ("-", "-", "-")
 MESSAGE_FIELD = "%(message)s"
-RUN_FIELDS = "[run_id=%(elitea_run_id)s conversation_id=%(elitea_conversation_id)s] "
+RUN_FIELDS = "[run_id=%(elitea_run_id)s task_id=%(elitea_task_id)s conversation_id=%(elitea_conversation_id)s] "
 _UNSAFE = re.compile(r"[^A-Za-z0-9_.:-]")
 
 _CURRENT = contextvars.ContextVar("indexer_run_log_ids", default=None)
@@ -33,20 +33,23 @@ def _conversation(conversation_id, stream_id):
     return conversation_id
 
 
-def _is_forked_task():
+def _current_task():
+    """(task id, whether the process is forked for this task)."""
     try:
         import tasknode_task  # pylint: disable=E0401,C0415
-        return tasknode_task.multiprocessing_context == "fork"
-    except (ImportError, AttributeError):
-        return False
+    except ImportError:
+        return None, False
+    return getattr(tasknode_task, "id", None), getattr(tasknode_task, "multiprocessing_context", None) == "fork"
 
 
 def begin_run_log_context(kwargs, stream_id=None):
     """Returns the token for ``end_run_log_context``, or None when the context could not be set."""
     global _PROCESS_IDS  # pylint: disable=W0603
     try:
-        ids = (_clean(kwargs.get(RUN_ID_KWARGS_KEY)), _clean(_conversation(kwargs.get("conversation_id"), stream_id)))
-        if _is_forked_task():
+        task_id, forked = _current_task()
+        conversation_id = _conversation(kwargs.get("conversation_id"), stream_id)
+        ids = (_clean(kwargs.get(RUN_ID_KWARGS_KEY)), _clean(task_id), _clean(conversation_id))
+        if forked:
             _PROCESS_IDS = ids
         return _CURRENT.set(ids)
     except Exception:  # pylint: disable=W0703
@@ -76,7 +79,8 @@ class RunLogFilter(logging.Filter):  # pylint: disable=R0903
     """Puts the current ids on the record; never drops one."""
 
     def filter(self, record):
-        record.elitea_run_id, record.elitea_conversation_id = _CURRENT.get() or _PROCESS_IDS or NO_IDS
+        ids = _CURRENT.get() or _PROCESS_IDS or NO_IDS
+        record.elitea_run_id, record.elitea_task_id, record.elitea_conversation_id = ids
         return True
 
 
@@ -93,7 +97,10 @@ def _with_run_fields(formatter):
     changed._fmt = fmt.replace(MESSAGE_FIELD, RUN_FIELDS + MESSAGE_FIELD, 1)  # pylint: disable=W0212
     changed._style = logging.PercentStyle(  # pylint: disable=W0212
         changed._fmt,  # pylint: disable=W0212
-        defaults={**(getattr(style, "_defaults", None) or {}), "elitea_run_id": "-", "elitea_conversation_id": "-"},
+        defaults={
+            **(getattr(style, "_defaults", None) or {}),
+            "elitea_run_id": "-", "elitea_task_id": "-", "elitea_conversation_id": "-",
+        },
     )
     return changed
 
