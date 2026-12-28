@@ -29,12 +29,14 @@ from pylon.core.tools import web  # pylint: disable=E0611,E0401
 from tools import worker_core  # pylint: disable=E0401
 
 from elitea_sdk.runtime.utils.mcp_oauth import McpAuthorizationRequired, extract_user_friendly_mcp_error
+from elitea_sdk.runtime.utils.utils import PREDICT_RUN_ID_HEADER, PREDICT_RUN_ID_KWARGS_KEY
 
 from ..utils.context_guard import (
     ContextRejected, RunRpcNode, enforce_execution_context, refusal_text, rejection_message, takes_unadmitted_read,
 )
 from ..utils.credential_resolver import attach_credential_resolver, governed_credential_code
 from ..utils.envelope_guard import enforce_envelope
+from ..utils.run_log_context import with_run_log_context
 from ..utils.stored_login_refresher import (
     attach_stored_login_refresher, begin_stored_login_grant, end_stored_login_grant,
 )
@@ -597,6 +599,7 @@ class Method:  # pylint: disable=E1101,R0903,W0201
     """
 
     @web.method()
+    @with_run_log_context
     def indexer_test_toolkit_tool(  # pylint: disable=R0914,W1113
             self,
             stream_id: Optional[str] = None,
@@ -754,14 +757,17 @@ class Method:  # pylint: disable=E1101,R0903,W0201
 
             # Index runs are automated activity for usage analytics (#6881)
             usage_kwargs = None
-            api_extra_headers = None
+            api_extra_headers = {}
+            run_id = kwargs.get(PREDICT_RUN_ID_KWARGS_KEY)
+            if run_id:
+                api_extra_headers[PREDICT_RUN_ID_HEADER] = run_id
             if tool_name == INDEX_TOOL_NAME:
                 usage_kwargs = {**kwargs, TRIGGER_SOURCE_KWARGS_KEY: "index"}
                 attribution = attribution_header(
                     usage_kwargs, project_id=project_id, key=attribution_signing_key(),
                 )
                 if attribution:
-                    api_extra_headers = {ATTRIBUTION_HEADER: attribution}
+                    api_extra_headers[ATTRIBUTION_HEADER] = attribution
 
             # Initialize EliteAClient with proper authentication
             client = EliteAClient(
@@ -1063,6 +1069,7 @@ class Method:  # pylint: disable=E1101,R0903,W0201
                 local_event_node.stop()
 
     @web.method()
+    @with_run_log_context
     def indexer_test_mcp_connection(  # pylint: disable=R0914,W1113
             self,
             stream_id: Optional[str] = None,

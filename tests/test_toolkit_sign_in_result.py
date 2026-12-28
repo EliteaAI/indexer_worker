@@ -136,6 +136,7 @@ def _install_stubs(monkeypatch, event_node, client_state):
 
     sdk_utils = types.ModuleType("elitea_sdk.runtime.utils.utils")
     sdk_utils.PREDICT_RUN_ID_KWARGS_KEY = "predict_run_id"
+    sdk_utils.PREDICT_RUN_ID_HEADER = "X-Elitea-Run-Id"
     monkeypatch.setitem(sys.modules, sdk_utils.__name__, sdk_utils)
 
     serialization = types.ModuleType("elitea_sdk.tools.utils.serialization")

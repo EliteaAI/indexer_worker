@@ -31,6 +31,7 @@ from ..utils.stored_login_refresher import (
 )
 from ..utils.internal_run_token import attach_run_token, begin_run_token, end_run_token, platform_bearer
 from ..utils.envelope_guard import enforce_envelope
+from ..utils.run_log_context import with_run_log_context
 from ..utils.exceptions import InternalSDKError, PipelineConfigurationError
 from ..utils.pipeline_trace import attach_pipeline_trace
 from ..utils.funcs import STATE_CONFLICT_MESSAGE, is_state_conflict_error
@@ -141,6 +142,7 @@ class Method:  # pylint: disable=E1101,R0903,W0201
     """
 
     @web.method()
+    @with_run_log_context
     def indexer_predict_agent(  # pylint: disable=R0914,W1113
             self,
             stream_id: Optional[str] = None,
