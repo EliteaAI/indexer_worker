@@ -23,6 +23,8 @@ import logging
 from pylon.core.tools import log  # pylint: disable=E0611,E0401,W0611
 from pylon.core.tools import web  # pylint: disable=E0611,E0401
 
+from ..utils.run_log_context import install_run_log_fields
+
 
 class Method:  # pylint: disable=E1101,R0903,W0201
     """
@@ -81,3 +83,4 @@ class Method:  # pylint: disable=E1101,R0903,W0201
             )
         except:  # pylint: disable=W0702
             pass
+        install_run_log_fields()
